@@ -87,10 +87,10 @@ Ext.define(
                 }
 
                 if (me.nodename) {
-                    filters.push(
-                        (storage) =>
-                            !storage.data.nodes || storage.data.nodes.includes(me.nodename),
-                    );
+                    filters.push((storage) => {
+                        let nodes = storage.data.nodes;
+                        return !nodes || nodes.split(',').includes(me.nodename);
+                    });
                 }
 
                 me.getStore().clearFilter();
