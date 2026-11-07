@@ -307,12 +307,14 @@ sub get_last_runtime {
 sub run_jobs {
     my ($first_run) = @_;
 
-    synchronize_job_states_with_config();
+    my $failed_sync = synchronize_job_states_with_config();
 
     my $jobs_cfg = cfs_read_file('jobs.cfg');
     my $nodename = PVE::INotify::nodename();
 
     foreach my $id (sort keys %{ $jobs_cfg->{ids} }) {
+        next if $failed_sync->{$id};
+
         my $cfg = $jobs_cfg->{ids}->{$id};
         my $type = $cfg->{type};
         next if !is_known_type($type);
@@ -358,6 +360,8 @@ sub run_jobs {
 
 # creates and removes statefiles for job configs
 sub synchronize_job_states_with_config {
+    my $failed = {};
+
     cfs_lock_file(
         'jobs.cfg',
         undef,
@@ -370,10 +374,16 @@ sub synchronize_job_states_with_config {
                 next if !is_known_type($type);
 
                 my $path = $get_state_file->($id, $type);
-                if (-e $path) {
-                    detect_changed_runtime_props($id, $type, $job);
-                } else {
-                    create_job($id, $type, $job);
+                eval {
+                    if (-e $path) {
+                        detect_changed_runtime_props($id, $type, $job);
+                    } else {
+                        create_job($id, $type, $job);
+                    }
+                };
+                if (my $err = $@) {
+                    warn "could not synchronize state for job '$id', skipping - $err";
+                    $failed->{$id} = 1;
                 }
             }
 
@@ -394,6 +404,7 @@ sub synchronize_job_states_with_config {
         },
     );
     die $@ if $@;
+    return $failed;
 }
 
 sub setup_dirs {
