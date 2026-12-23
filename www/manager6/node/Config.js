@@ -196,6 +196,19 @@ Ext.define('PVE.node.Config', {
                     nodename: nodename,
                     editOptions: {
                         enableBridgeVlanIds: true,
+                        enableIpForward: true,
+                        vrfSelector: {
+                            xtype: 'pveSDNZoneSelector',
+                            running: true,
+                            vrfOnly: true,
+                            valueField: 'vrf',
+                            displayField: 'vrf',
+                            editable: true,
+                            forceSelection: false,
+                            anyMatch: true,
+                            maxLength: 15,
+                            notFoundIsValid: true,
+                        },
                     },
                     onlineHelp: 'sysadmin_network_configuration',
                 },
@@ -382,6 +395,37 @@ Ext.define('PVE.node.Config', {
                     groups: ['storage'],
                     xtype: 'pveZFSList',
                 },
+            );
+        }
+
+        // the LUN, iSCSI and NVMe over Fabrics reads of the node accept either privilege
+        if (caps.nodes['Sys.Audit'] || caps.storage['Datastore.Allocate']) {
+            me.items.push(
+                {
+                    xtype: 'pveSANLunList',
+                    title: 'SAN',
+                    itemId: 'san',
+                    iconCls: 'fa fa-cubes',
+                },
+                {
+                    xtype: 'pveISCSITargetTree',
+                    title: 'iSCSI',
+                    itemId: 'san-iscsi',
+                    iconCls: 'fa fa-bullseye',
+                    groups: ['san'],
+                },
+                {
+                    xtype: 'pveNVMeOFControllerList',
+                    title: 'NVMe over Fabrics',
+                    itemId: 'san-nvmeof',
+                    iconCls: 'fa fa-plug',
+                    groups: ['san'],
+                },
+            );
+        }
+
+        if (caps.nodes['Sys.Audit']) {
+            me.items.push(
                 {
                     xtype: 'pveNodeCephStatus',
                     title: 'Ceph',

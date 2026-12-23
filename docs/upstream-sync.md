@@ -89,10 +89,12 @@ Upstream can add new subscription notices or Proxmox strings:
 ```bash
 grep -rn "checked_command" www/manager6        # only node/Subscription.js may call it
 git diff <old-bump> <new-bump> -- www/ | grep -E '^\+' \
-    | grep -iE 'proxmox virtual|proxmox\.com|subscription|checked_command'
+    | grep -iE 'virtual environment|proxmox\.com|subscription|checked_command'
 ```
 
 The 9.2.10 → 9.2.20 and 9.2.20 → 9.2.26 syncs found none.
+The 9.2.31 → 9.3.1 sync found one, outside the conflict markers: a reworked
+line in `Workspace.js` that puts `Virtual Environment` before the version.
 
 ### 5. Bump and record
 

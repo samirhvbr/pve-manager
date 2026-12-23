@@ -9,6 +9,20 @@ Entrada nova sempre **no topo**. Ver [CLAUDE.md](CLAUDE.md) para a convenção.
 
 ---
 
+## 9.3.1+blue3.1 — Merge upstream pve-manager 9.3.1
+
+**2026-12-23: the fork follows upstream to 9.3.1 (not built yet)**
+
+- Merged upstream bump commit `4cbab754` (9.3.1), 203 upstream commits after
+  9.2.31.
+  - `debian/changelog` and `www/manager6/Workspace.js` conflicted. Upstream
+    reworked the version text in the header, which still reads
+    "Cloud <version>".
+  - Branding, Blue3 links and the removed subscription notice merged
+    unchanged, and upstream added no new branding points under `www/`.
+- Pending: `make check` and `make deb` on the build VM, then the install on
+  each node.
+
 ## 9.2.31+blue3.1 — Merge upstream pve-manager 9.2.31
 
 **2026-11-19: spx4 joins; company NTP on every node**

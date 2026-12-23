@@ -135,6 +135,7 @@ my $init_report_cmds = sub {
             cmds => [
                 'qm list',
                 sub { dir2text('/etc/pve/qemu-server/', '\d+\.conf', \&redact_qemu_config) },
+                'cat /etc/pve/virtual-guest/cpu-models.conf',
                 'pct list',
                 sub { dir2text('/etc/pve/lxc/', '\d+\.conf', \&redact_lxc_config) },
             ],
@@ -246,10 +247,19 @@ my $init_report_cmds = sub {
 
     if (cmd_exists('multipath')) {
         push @{ $report_def->{'block devices'}->{cmds} },
+            'cat /etc/pve/multipath.cfg',
+            'cat /etc/pve/multipath-overrides.conf',
             'cat /etc/multipath.conf',
+            sub { dir2text('/etc/multipath/conf.d/', 'pve-.+\.conf') },
             'cat /etc/multipath/wwids',
             'multipath -ll',
             ;
+    }
+
+    if (cmd_exists('nvme')) {
+        push @{ $report_def->{'block devices'}->{cmds} }, 'cat /etc/nvme/hostnqn',
+            # nodes cloned from one image can share it, which the array cannot tell apart
+            'cat /etc/nvme/hostid', 'nvme list-subsys';
     }
 
     return $report_def;

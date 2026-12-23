@@ -20,6 +20,8 @@ use PVE::RS::SDN::Fabrics;
 use PVE::NodeConfig;
 use PVE::Cluster qw(cfs_read_file);
 use PVE::Storage;
+use PVE::Multipath::Status;
+use PVE::MultipathNotification;
 use PVE::QemuServer;
 use PVE::QemuServer::Monitor;
 use PVE::LXC;
@@ -61,6 +63,8 @@ sub shutdown {
     my ($self) = @_;
 
     syslog('info', "server closing");
+
+    flush_multipath_notifications();
 
     # wait for children
     1 while (waitpid(-1, POSIX::WNOHANG()) > 0);
@@ -798,6 +802,35 @@ my sub broadcast_version_info : prototype() {
     }
 }
 
+my $multipath_notifications;
+my sub check_multipath_notifications {
+    my ($report) = @_;
+
+    $multipath_notifications //=
+        PVE::MultipathNotification->new('/run/pve/multipath-notified.json');
+    # a stop in the middle of the check could lose or repeat a notification
+    my $stop = POSIX::SigSet->new(POSIX::SIGTERM(), POSIX::SIGINT(), POSIX::SIGQUIT());
+    my $prev_mask = POSIX::SigSet->new();
+    POSIX::sigprocmask(POSIX::SIG_BLOCK(), $stop, $prev_mask);
+    eval { $multipath_notifications->update($report) };
+    my $err = $@;
+    POSIX::sigprocmask(POSIX::SIG_SETMASK(), $prev_mask);
+    die $err if $err;
+}
+
+sub flush_multipath_notifications {
+    return if !$multipath_notifications;
+    eval { $multipath_notifications->flush() };
+    syslog('err', "multipath notification error: $@") if $@;
+}
+
+sub restart_daemon {
+    my ($self, @args) = @_;
+
+    flush_multipath_notifications();
+    $self->SUPER::restart_daemon(@args);
+}
+
 sub update_status {
     # update worker list. This is not really required, but we want to make sure that we also have a
     # correct list in case of an unexpected crash.
@@ -829,6 +862,16 @@ sub update_status {
     eval { rebalance_lxc_containers(); };
     $err = $@;
     syslog('err', "lxc cpuset rebalance error: $err") if $err;
+
+    # apply the multipath configuration before the storage status update, which can block in LVM
+    # while all paths of a LUN are lost
+    my $multipath_report = eval { PVE::Multipath::Status::update_node_status(); };
+    $err = $@;
+    syslog('err', "multipath update error: $err") if $err;
+
+    eval { check_multipath_notifications($multipath_report); };
+    $err = $@;
+    syslog('err', "multipath notification check error: $err") if $err;
 
     eval { update_storage_status($status_cfg, $pull_txn); };
     $err = $@;

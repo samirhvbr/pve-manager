@@ -1,7 +1,9 @@
 Ext.define(
     'PVE.dc.StorageView',
     {
-        extend: 'Ext.grid.GridPanel',
+        extend: 'Ext.tree.Panel',
+        rootVisible: false,
+        useArrows: true,
 
         alias: ['widget.pveStorageView'],
 
@@ -9,6 +11,88 @@ Ext.define(
 
         stateful: true,
         stateId: 'grid-dc-storage',
+
+        reloadStore: function () {
+            let me = this;
+            if (me.destroyed) {
+                return;
+            }
+            Proxmox.Utils.API2Request({
+                url: '/storage',
+                method: 'GET',
+                failure: (response) =>
+                    !me.destroyed && Proxmox.Utils.setErrorMask(me, response.htmlStatus),
+                success: function ({ result: { data } }) {
+                    if (me.destroyed) {
+                        return;
+                    }
+                    let nodes = new Map();
+                    for (let config of data) {
+                        // plugin properties must not become tree node attributes like href or cls
+                        let node = Ext.copy(
+                            {},
+                            config,
+                            'storage,type,content,monhost,shared,disable,bwlimit',
+                        );
+                        node.location = me.storageLocation(config);
+                        node.baseStorage =
+                            config.type === 'lvm' ? config.base?.split(':', 1)[0] : undefined;
+                        node.leaf = true;
+                        let icon = PVE.Utils.storageSchema[config.type]?.faIcon ?? 'folder';
+                        node.iconCls = `fa fa-fw fa-${icon} x-fa-tree`;
+                        nodes.set(node.storage, node);
+                    }
+                    let children = [];
+                    for (let node of nodes.values()) {
+                        let parent = nodes.get(node.baseStorage);
+                        // keep every storage visible, also with a missing base, a chain or a cycle
+                        if (parent && !nodes.has(parent.baseStorage)) {
+                            (parent.children ??= []).push(node);
+                            parent.leaf = false;
+                            parent.expanded = true;
+                        } else {
+                            children.push(node);
+                        }
+                    }
+                    let sm = me.getSelectionModel();
+                    let selected = sm.getSelection()[0]?.getId();
+                    sm.deselectAll();
+                    me.setRootNode({ expanded: true, children });
+                    // the replaced nodes count as removed records, which nothing ever syncs
+                    me.getStore().commitChanges();
+                    let rec = selected && me.store.getNodeById(selected);
+                    if (rec) {
+                        sm.select(rec);
+                    }
+                    Proxmox.Utils.setErrorMask(me, false);
+                },
+            });
+        },
+
+        storageLocation: function ({ type, vgname, thinpool, pool, subsysnqn, target, path }) {
+            switch (type) {
+                case 'lvm':
+                    return vgname;
+                case 'lvmthin':
+                    return vgname && thinpool ? `${vgname}/${thinpool}` : vgname;
+                case 'zfspool':
+                    return pool;
+                case 'nvmeof':
+                    return subsysnqn;
+                default:
+                    return target || path;
+            }
+        },
+
+        // migrate saved 'path' column sorter state to 'location'
+        applyState: function (state) {
+            for (const sorter of state?.storeState?.sorters ?? []) {
+                if (sorter.property === 'path') {
+                    sorter.property = 'location';
+                }
+            }
+            return this.callParent([state]);
+        },
 
         loadPluginMetadata: function () {
             let me = this;
@@ -51,18 +135,8 @@ Ext.define(
 
             for (const metadata of pluginMetadata) {
                 me.pluginMetadata[metadata.type] = metadata;
-
-                // the UI knows some types, but deliberately does not offer them
-                if (PVE.Utils.storageSchema[metadata.type]?.hideAdd) {
-                    continue;
-                }
-
-                me.addMenu.add({
-                    text: me.renderStorageType(metadata.type),
-                    iconCls: 'fa fa-fw fa-folder',
-                    handler: () => me.createStorageEditWindow(metadata.type),
-                });
             }
+            me.fireEvent('addactionschange');
 
             // show the display names of custom plugins
             if (me.rendered) {
@@ -79,6 +153,146 @@ Ext.define(
             }
 
             return Ext.htmlEncode(PVE.Utils.format_storage_type(type, metaData, record));
+        },
+
+        addCategories: [
+            { id: 'network', text: gettext('Network') },
+            { id: 'san', text: gettext('SAN') },
+            { id: 'backup', text: gettext('Backup') },
+            { id: 'import', text: gettext('Import') },
+            { id: 'custom', text: gettext('Custom Plugins') },
+            {
+                id: 'local',
+                text: gettext('Filesystems and Volume Groups'),
+                note: gettext('To create a storage on an empty disk of a node, use Node > Disks.'),
+            },
+            { id: 'other', text: gettext('Other') },
+        ],
+
+        addActions: function () {
+            let me = this;
+
+            let allocate = Ext.state.Manager.get('GuiCap').storage['Datastore.Allocate']
+                ? undefined
+                : PVE.SANUtils.requiresText('Datastore.Allocate', '/storage');
+            let setup = (type, description, keywords) => ({
+                id: `setup:${type}`,
+                category: 'san',
+                text: PVE.storage.wizard.SAN.subject(type),
+                description,
+                keywords,
+                iconCls: 'fa fa-fw fa-magic',
+                disabledReason: PVE.SANUtils.setupBlocker(type),
+            });
+            let actions = [
+                setup(
+                    'iscsi',
+                    gettext('Set up shared LVM on an iSCSI LUN with multipath.'),
+                    'san lun multipath lvm guided',
+                ),
+                setup(
+                    'fc',
+                    gettext('Set up shared LVM on a Fibre Channel LUN with multipath.'),
+                    'san lun multipath lvm fc guided',
+                ),
+                setup(
+                    'nvmeof',
+                    gettext('Set up shared LVM on a namespace of an NVMe/TCP subsystem.'),
+                    'san nvme namespace lvm tcp guided',
+                ),
+            ];
+
+            let types = {
+                iscsi: [
+                    'san',
+                    gettext(
+                        'Connect to an iSCSI target, to use its LUNs directly or as base of an LVM storage.',
+                    ),
+                    'lun target',
+                ],
+                nvmeof: [
+                    'san',
+                    gettext(
+                        'Connect to an NVMe/TCP subsystem, to use its namespaces directly or as base of an LVM storage.',
+                    ),
+                    'nvme tcp subsystem namespace',
+                ],
+                zfs: [
+                    'san',
+                    gettext(
+                        'Guest disks as ZFS volumes on a storage server that exports them over iSCSI.',
+                    ),
+                    'lun target',
+                ],
+                nfs: ['network', gettext('Mount an NFS export.'), 'nas share'],
+                cifs: ['network', gettext('Mount an SMB/CIFS share.'), 'nas samba windows'],
+                pbs: [
+                    'backup',
+                    gettext('Back up to a datastore of a Proxmox Backup Server.'),
+                    'pbs',
+                ],
+                rbd: [
+                    'network',
+                    gettext('Guest disks in a Ceph pool, of this cluster or an external one.'),
+                    'ceph block',
+                ],
+                cephfs: [
+                    'network',
+                    gettext('Mount a Ceph file system, of this cluster or an external one.'),
+                    'ceph',
+                ],
+                dir: [
+                    'local',
+                    gettext('Use a directory, for example of a mounted file system.'),
+                    '',
+                ],
+                lvm: [
+                    'local',
+                    gettext(
+                        'Use an existing volume group, or create one on an iSCSI LUN or NVMe/TCP namespace.',
+                    ),
+                    'san lun shared nvme namespace',
+                ],
+                lvmthin: ['local', gettext('Use an existing LVM thin pool.'), ''],
+                zfspool: ['local', gettext('Use an existing ZFS pool or dataset.'), 'zpool'],
+                btrfs: ['local', gettext('Use a directory on a BTRFS file system.'), ''],
+                esxi: ['import', gettext('Import guests from VMware ESXi.'), 'vmware vcenter'],
+            };
+            let schema = PVE.Utils.storageSchema;
+            let addable = Object.keys(schema).filter((type) => !schema[type].hideAdd);
+            let listed = (type) => Object.hasOwn(types, type);
+            let known = Object.keys(types).filter((type) => addable.includes(type));
+            for (const type of [...known, ...addable.filter((type) => !listed(type))]) {
+                let [category, description, keywords] = listed(type)
+                    ? types[type]
+                    : ['other', '', ''];
+                actions.push({
+                    id: `type:${type}`,
+                    category,
+                    text: PVE.Utils.format_storage_type(type),
+                    description,
+                    keywords: `${type} ${keywords}`,
+                    iconCls: `fa fa-fw fa-${schema[type].faIcon}`,
+                    disabledReason: allocate,
+                });
+            }
+
+            for (const metadata of Object.values(me.pluginMetadata)) {
+                // a type that the UI knows is listed above or deliberately not offered
+                if (metadata.origin !== 'custom' || Object.hasOwn(schema, metadata.type)) {
+                    continue;
+                }
+                actions.push({
+                    id: `type:${metadata.type}`,
+                    category: 'custom',
+                    text: metadata['display-name'] ?? metadata.type,
+                    description: '',
+                    keywords: metadata.type,
+                    iconCls: 'fa fa-fw fa-folder',
+                    disabledReason: allocate,
+                });
+            }
+            return actions;
         },
 
         createStorageEditWindow: function (type, sid) {
@@ -137,7 +351,7 @@ Ext.define(
                 metadata: metadata,
                 autoShow: true,
                 listeners: {
-                    destroy: me.reloadStore,
+                    destroy: () => me.reloadStore(),
                 },
             });
         },
@@ -145,19 +359,7 @@ Ext.define(
         initComponent: function () {
             let me = this;
 
-            let store = new Ext.data.Store({
-                model: 'pve-storage',
-                proxy: {
-                    type: 'proxmox',
-                    url: '/api2/json/storage',
-                },
-                sorters: {
-                    property: 'storage',
-                    direction: 'ASC',
-                },
-            });
-
-            let sm = Ext.create('Ext.selection.RowModel', {});
+            let sm = Ext.create('Ext.selection.TreeModel');
 
             me.pluginMetadata = {};
 
@@ -179,50 +381,40 @@ Ext.define(
             let remove_btn = Ext.create('Proxmox.button.StdRemoveButton', {
                 selModel: sm,
                 baseurl: '/storage/',
-                callback: () => store.load(),
-            });
-
-            // else we cannot dynamically generate the add menu handlers
-            let addHandleGenerator = function (type) {
-                return function () {
-                    me.createStorageEditWindow(type);
-                };
-            };
-            let addMenuItems = [];
-            for (const [type, storage] of Object.entries(PVE.Utils.storageSchema)) {
-                if (storage.hideAdd) {
-                    continue;
-                }
-                addMenuItems.push({
-                    text: PVE.Utils.format_storage_type(type),
-                    iconCls: 'fa fa-fw fa-' + storage.faIcon,
-                    handler: addHandleGenerator(type),
-                });
-            }
-
-            me.addMenu = new Ext.menu.Menu({
-                items: addMenuItems,
+                callback: () => me.reloadStore(),
             });
 
             Ext.apply(me, {
-                store: store,
-                reloadStore: () => store.load(),
+                store: {
+                    model: 'pve-storage',
+                    defaultRootId: '/', // cannot collide with a storage ID
+                    sorters: ['storage'],
+                },
                 selModel: sm,
                 viewConfig: {
                     trackOver: false,
+                    toggleOnDblClick: false,
                 },
                 tbar: [
                     {
                         text: gettext('Add'),
-                        menu: me.addMenu,
+                        ariaAttributes: { 'aria-haspopup': 'dialog' },
+                        handler: () =>
+                            Ext.create('PVE.storage.AddWizard', {
+                                storageView: me,
+                                autoShow: true,
+                                reloadCallback: () => me.reloadStore(),
+                            }),
                     },
                     remove_btn,
                     edit_btn,
                 ],
                 columns: [
                     {
+                        xtype: 'treecolumn',
                         header: 'ID',
                         flex: 2,
+                        minWidth: 200,
                         sortable: true,
                         dataIndex: 'storage',
                     },
@@ -239,16 +431,14 @@ Ext.define(
                         flex: 3,
                         sortable: true,
                         dataIndex: 'content',
-                        renderer: PVE.Utils.format_content_types,
+                        renderer: PVE.Utils.format_storage_content,
                     },
                     {
                         header: gettext('Path') + '/' + gettext('Target'),
                         flex: 2,
                         sortable: true,
-                        dataIndex: 'path',
-                        renderer: function (value, metaData, record) {
-                            return Ext.htmlEncode(record.data.target || value);
-                        },
+                        dataIndex: 'location',
+                        renderer: Ext.htmlEncode,
                     },
                     {
                         header: gettext('Shared'),
@@ -273,10 +463,15 @@ Ext.define(
                 ],
                 listeners: {
                     activate: () => {
-                        store.load();
+                        me.reloadStore();
                         // otherwise only editing a custom storage would retry
                         if (me.pluginMetadataError && !me.pluginMetadataLoading) {
                             me.loadPluginMetadata();
+                        }
+                    },
+                    itemcollapse: (parent) => {
+                        if (sm.getSelection()[0]?.parentNode === parent) {
+                            sm.deselectAll();
                         }
                     },
                     itemdblclick: run_editor,
@@ -290,15 +485,11 @@ Ext.define(
     },
     function () {
         Ext.define('pve-storage', {
-            extend: 'Ext.data.Model',
+            extend: 'Ext.data.TreeModel',
             fields: [
-                'path',
+                'location',
                 'type',
                 'content',
-                'server',
-                'portal',
-                'target',
-                'export',
                 'storage',
                 { name: 'shared', type: 'boolean' },
                 { name: 'disable', type: 'boolean' },

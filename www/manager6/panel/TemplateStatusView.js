@@ -7,6 +7,12 @@ Ext.define('PVE.panel.TemplateStatusView', {
         align: 'stretch',
     },
 
+    tools: [
+        {
+            xtype: 'pveGuestIdentityTool',
+        },
+    ],
+
     defaults: {
         xtype: 'pmxInfoWidget',
         printBar: false,

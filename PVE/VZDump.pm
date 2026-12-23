@@ -16,6 +16,7 @@ use Time::Local;
 use PVE::Cluster qw(cfs_read_file);
 use PVE::DataCenterConfig;
 use PVE::Exception qw(raise_param_exc);
+use PVE::GuestIdentity;
 use PVE::HA::Config;
 use PVE::HA::Env::PVE2;
 use PVE::JSONSchema qw(get_standard_option);
@@ -111,7 +112,7 @@ my $verify_notes_template = sub {
     while ($template =~ /\{\{([^\s{}]+)\}\}/g) {
         my $var = $1;
         push @problematic, "variable '$var' at char " . (pos($template) - length($var))
-            if $var !~ /^(cluster|guestname|node|vmid)$/;
+            if $var !~ /^(cluster|guestname|node|uid|vmid)$/;
     }
 
     die "found unknown: " . join(', ', @problematic) . "\n" if scalar(@problematic);
@@ -128,6 +129,15 @@ my $generate_notes = sub {
         node => PVE::INotify::nodename(),
         vmid => $task->{vmid},
     };
+
+    # The guest stays locked for the backup, so its stored identity is the one in the backup. Read
+    # it only for a template that uses it, so that a failed read cannot fail other notes.
+    if ($notes_template =~ /\{\{uid\}\}/) {
+        my $vmid = $task->{vmid};
+        my $props = PVE::Cluster::get_guest_config_properties(['meta'], $vmid);
+        my $identity = PVE::GuestIdentity::parse_identity($props->{$vmid}->{meta});
+        $info->{uid} = $identity ? $identity->{uid} : '';
+    }
 
     my $unescape = sub {
         my ($char) = @_;
@@ -545,34 +555,10 @@ sub send_notification {
 
     if (($mode eq 'auto' && $email_configured) || $mode eq 'legacy-sendmail') {
         if ($email_configured && ($policy eq "always" || ($policy eq "failure" && $failed))) {
-            # Start out with an empty config. Might still contain
-            # built-ins, so we need to disable/remove them.
-            my $notification_config = PVE::RS::Notify->parse_config('', '');
-
-            # Remove built-in matchers, since we only want to send an
-            # email to the specified recipients and nobody else.
-            for my $matcher (@{ $notification_config->get_matchers() }) {
-                $notification_config->delete_matcher($matcher->{name});
-            }
-
-            # <, >, @ are not allowed in endpoint names, but that is only
-            # verified once the config is serialized. That means that
-            # we can rely on that fact that no other endpoint with this name exists.
-            my $endpoint_name = "<" . join(",", @$mailto) . ">";
-            $notification_config->add_sendmail_endpoint({
-                name => $endpoint_name,
+            my $notification_config = {
                 mailto => $mailto,
                 author => "vzdump backup tool",
-            });
-
-            my $endpoints = [$endpoint_name];
-
-            # Add a matcher that matches all notifications, set our
-            # newly created target as a target.
-            $notification_config->add_matcher({
-                name => "<matcher-$endpoint_name>",
-                target => $endpoints,
-            });
+            };
 
             PVE::Notify::notify(
                 $severity, "vzdump", $template_data, $fields, $notification_config,

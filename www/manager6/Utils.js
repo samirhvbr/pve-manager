@@ -891,6 +891,12 @@ Ext.define('PVE.Utils', {
                 faIcon: 'building',
                 backups: false,
             },
+            nvmeof: {
+                name: 'NVMe over Fabrics',
+                ipanel: 'NVMeOFInputPanel',
+                faIcon: 'building',
+                backups: false,
+            },
             cephfs: {
                 name: 'CephFS',
                 ipanel: 'CephFSInputPanel',
@@ -1110,6 +1116,13 @@ Ext.define('PVE.Utils', {
                 .join(', ');
         },
 
+        // The configured content of a storage, where 'none' means that it holds no volumes.
+        format_storage_content: function (value) {
+            return value === 'none'
+                ? Proxmox.Utils.NoneText
+                : PVE.Utils.format_content_types(value);
+        },
+
         render_storage_content: function (value, metaData, record) {
             let data = record.data;
             let result;
@@ -1133,6 +1146,25 @@ Ext.define('PVE.Utils', {
                 result = data.volid.replace(/^.*?:(.*?\/)?/, '');
             }
             return Ext.String.htmlEncode(result);
+        },
+
+        copyToClipboard: function (text) {
+            let fail = (err) =>
+                Ext.Msg.alert(
+                    gettext('Error'),
+                    Ext.htmlEncode(
+                        Ext.String.format(
+                            gettext('Copying to the clipboard failed: {0}'),
+                            `${err}`,
+                        ),
+                    ),
+                );
+            // the browser has no clipboard API for a page that is not served securely
+            try {
+                navigator.clipboard.writeText(text).catch(fail);
+            } catch (err) {
+                fail(err);
+            }
         },
 
         render_serverity: function (value) {
@@ -1360,6 +1392,7 @@ Ext.define('PVE.Utils', {
                 const networkTypeMapping = {
                     fabric: 'fa fa-road',
                     zone: 'fa fa-th',
+                    vnet: 'fa fa-network-wired x-fa-pool-net x-fa-pool-net-grid',
                 };
 
                 return networkTypeMapping[record['network-type']] ?? '';
@@ -2135,7 +2168,7 @@ Ext.define('PVE.Utils', {
             return value.replace(/(\\\\|\\n)/g, (match) => replace[match]);
         },
 
-        notesTemplateVars: ['cluster', 'guestname', 'node', 'vmid'],
+        notesTemplateVars: ['cluster', 'guestname', 'node', 'uid', 'vmid'],
 
         renderTags: function (tagstext, overrides) {
             let text = '';
@@ -2248,6 +2281,7 @@ Ext.define('PVE.Utils', {
             lvmthinremove: ['Thinpool', gettext('Remove')],
             migrateall: ['', gettext('Bulk migrate VMs and Containers')],
             move_volume: ['CT', gettext('Move Volume')],
+            nvmedisconnect: ['NVMe-oF', gettext('Disconnect')],
             'pbs-download': ['VM/CT', gettext('File Restore Download')],
             pull_file: ['CT', gettext('Pull file')],
             push_file: ['CT', gettext('Push file')],

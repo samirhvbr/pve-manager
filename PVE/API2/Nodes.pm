@@ -23,6 +23,7 @@ use PVE::Cluster qw(cfs_read_file);
 use PVE::DataCenterConfig;
 use PVE::Exception qw(raise raise_perm_exc raise_param_exc);
 use PVE::Firewall;
+use PVE::GuestIdentity;
 use PVE::HA::Config;
 use PVE::HA::Env::PVE2;
 use PVE::INotify;
@@ -59,6 +60,7 @@ use PVE::API2::NodeConfig;
 use PVE::API2::Qemu::CPU;
 use PVE::API2::Qemu;
 use PVE::API2::Replication;
+use PVE::API2::SAN::Node;
 use PVE::API2::Services;
 use PVE::API2::Storage::Scan;
 use PVE::API2::Storage::Status;
@@ -162,6 +164,11 @@ __PACKAGE__->register_method({
 });
 
 __PACKAGE__->register_method({
+    subclass => "PVE::API2::SAN::Node",
+    path => 'san',
+});
+
+__PACKAGE__->register_method({
     subclass => "PVE::API2::Capabilities",
     path => 'capabilities',
 });
@@ -249,6 +256,7 @@ __PACKAGE__->register_method({
             { name => 'hosts' },
             { name => 'journal' },
             { name => 'lxc' },
+            { name => 'maintenance' },
             { name => 'migrateall' },
             { name => 'netstat' },
             { name => 'network' },
@@ -259,6 +267,7 @@ __PACKAGE__->register_method({
             { name => 'report' },
             { name => 'rrd' }, # fixme: remove?
             { name => 'rrddata' },
+            { name => 'san' },
             { name => 'scan' },
             { name => 'sdn' },
             { name => 'services' },
@@ -311,12 +320,24 @@ __PACKAGE__->register_method({
                 type => 'string',
                 description => 'The short git commit hash ID from which this version was build',
             },
+            'ui-version' => {
+                type => 'string',
+                optional => 1,
+                description =>
+                    'A string generated from UI package versions, to detect changes.',
+            },
         },
     },
     code => sub {
         my ($resp, $param) = @_;
 
-        return PVE::pvecfg::version_info();
+        my $res = PVE::pvecfg::version_info();
+
+        if (my $ui_version = PVE::API2Tools::ui_version()) {
+            $res->{'ui-version'} = $ui_version;
+        }
+
+        return $res;
     },
 });
 
@@ -1628,7 +1649,7 @@ __PACKAGE__->register_method({
     code => sub {
         my ($param) = @_;
 
-        my $res = PVE::INotify::read_file('resolvconf');
+        my $res = PVE::INotify::read_resolv_conf_with_search_list();
 
         return $res;
     },
@@ -2766,6 +2787,8 @@ __PACKAGE__->register_method({
         PVE::Cluster::check_cfs_quorum();
 
         PVE::Cluster::check_node_exists($target);
+        # refuse once instead of failing the migration of every guest
+        PVE::GuestIdentity::assert_node_supports_identity($target);
 
         my $datacenterconfig = cfs_read_file('datacenter.cfg');
         # prefer parameter over datacenter cfg settings
@@ -2905,6 +2928,50 @@ __PACKAGE__->register_method({
         die $@ if $@;
 
         return;
+    },
+});
+
+__PACKAGE__->register_method({
+    name => 'maintenance_set',
+    path => 'maintenance',
+    method => 'PUT',
+    description => "Enable or disable maintenance mode for the node. Currently, this only"
+        . " requests the HA node maintenance mode.",
+    protected => 1,
+    permissions => {
+        check => ['perm', '/', ['Sys.Modify']],
+    },
+    parameters => {
+        additionalProperties => 0,
+        properties => {
+            node => get_standard_option('pve-node'),
+            'maintenance-mode' => {
+                description => "Specifies whether the maintenance mode for the specified"
+                    . " node should be enabled or disabled.",
+                type => 'string',
+                enum => ['enable', 'disable'],
+            },
+        },
+    },
+    returns => { type => 'null' },
+    code => sub {
+        my ($param) = @_;
+
+        my $node = $param->{node};
+        my $mode = $param->{'maintenance-mode'};
+
+        my $err = '';
+        eval {
+            PVE::Tools::run_command(
+                [
+                    'ha-manager', 'crm-command', 'node-maintenance', $mode, $node,
+                ],
+                errfunc => sub { $err .= "$_[0]\n" },
+            );
+        };
+        die($err || $@) if $@;
+
+        return undef;
     },
 });
 

@@ -41,6 +41,12 @@ Ext.define('PVE.panel.GuestStatusView', {
         align: 'stretch',
     },
 
+    tools: [
+        {
+            xtype: 'pveGuestIdentityTool',
+        },
+    ],
+
     defaults: {
         xtype: 'pmxInfoWidget',
         padding: '2 25',
@@ -168,6 +174,10 @@ Ext.define('PVE.panel.GuestStatusView', {
                 rstore: '{rstore}',
                 pveSelNode: '{pveSelNode}',
             },
+        },
+        {
+            xtype: 'box',
+            height: 20,
         },
     ],
 
