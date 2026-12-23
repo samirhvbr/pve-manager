@@ -11,6 +11,7 @@ use URI::QueryParam;
 use URI;
 
 use PVE::API2;
+use PVE::API2Tools;
 use PVE::APIServer::AnyEvent;
 use PVE::APIServer::Formatter::HTML;
 use PVE::APIServer::Formatter::Standard;
@@ -56,7 +57,7 @@ my $basedirs = {
     novnc => '/usr/share/novnc-pve',
     yew_mobile => '/usr/share/pve-yew-mobile-gui',
     i18n_yew => '/usr/share/pve-yew-mobile-i18n',
-    widgettoolkit => '/usr/share/javascript/proxmox-widget-toolkit',
+    widgettoolkit => PVE::API2Tools::pwt_base_dir(),
     xtermjs => '/usr/share/pve-xtermjs',
 };
 
@@ -227,8 +228,15 @@ sub get_index {
         }
 
         my $ticket = PVE::APIServer::Formatter::extract_auth_value($cookie, $server->{cookie_name});
-        if (($username = PVE::AccessControl::verify_ticket($ticket, 1))) {
-            $token = PVE::AccessControl::assemble_csrf_prevention_token($username);
+        $username = PVE::AccessControl::verify_ticket($ticket, 1);
+        if (defined($username)) {
+            if (ref($username)) {
+                # Older libpve-access-control returns a hash ref for user names starting with
+                # '!tfa!'.
+                $username = undef;
+            } else {
+                $token = PVE::AccessControl::assemble_csrf_prevention_token($username);
+            }
         }
     }
 
@@ -254,8 +262,9 @@ sub get_index {
 
     my $version = PVE::pvecfg::version();
 
-    my $wtversionraw = PVE::Tools::file_read_firstline("$basedirs->{widgettoolkit}/proxmoxlib.js");
-    my $wtversion = $wtversionraw =~ m|^// (.*)$| ? $1 : '';
+    my $wtversion = PVE::API2Tools::read_pwt_version();
+
+    my $uiversion = PVE::API2Tools::ui_version();
 
     # while we could use the actual pkg version (e.g., shipped as pkg-version file in each
     # respective package's /usr/share/<pkg> folder, this way it should also work when using make
@@ -263,6 +272,7 @@ sub get_index {
     my $i18n_js_mtime = get_path_mtime('/usr/share/pve-i18n');
     my $i18n_yew_mtime = get_path_mtime('/usr/share/pve-yew-mobile-i18n');
     my $ui_yew_mtime = get_path_mtime('/usr/share/pve-yew-mobile-gui');
+    my $manager_mtime = get_path_mtime($basedirs->{manager});
 
     my $debug = $server->{debug};
     if (exists $args->{debug}) {
@@ -279,7 +289,9 @@ sub get_index {
         arch => PVE::Tools::get_host_dpkg_arch(),
         debug => $debug,
         version => "$version",
+        manager_mtime => $manager_mtime,
         wtversion => $wtversion,
+        uiversion => $uiversion,
         theme => $theme,
         consenttext => $consent_text,
         i18n_js_mtime => $i18n_js_mtime,

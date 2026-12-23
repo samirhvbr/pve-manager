@@ -9,7 +9,79 @@ Entrada nova sempre **no topo**. Ver [CLAUDE.md](CLAUDE.md) para a convenção.
 
 ---
 
+## 9.3.1+blue3.1 — Merge upstream pve-manager 9.3.1
+
+**2026-12-23: the fork follows upstream to 9.3.1 (not built yet)**
+
+- Merged upstream bump commit `4cbab754` (9.3.1), 203 upstream commits after
+  9.2.31.
+  - `debian/changelog` and `www/manager6/Workspace.js` conflicted. Upstream
+    reworked the version text in the header, which still reads
+    "Cloud <version>".
+  - Branding, Blue3 links and the removed subscription notice merged
+    unchanged, and upstream added no new branding points under `www/`.
+- Pending: `make check` and `make deb` on the build VM, then the install on
+  each node.
+
+## 9.2.31+blue3.1 — Merge upstream pve-manager 9.2.31
+
+**2026-11-19: spx4 joins; company NTP on every node**
+
+- spx4 joined with 3 votes, on a fresh install.
+  - Its five "WD Purple" HDDs looked counterfeit: placeholder serials and
+    non-WD firmware. Their RAID 5 was degraded and rebuilding, and it held the
+    first install.
+  - PVE was reinstalled on the RAID 10 of six SSDs, and the HDDs are out of
+    use.
+  - The cluster now has 6 hosts, 18 votes and quorum 10. A 3–3 split freezes
+    both halves, so a QDevice is pending.
+- Every node takes its time from `ntp.blue3.com.br` (100.64.66.230).
+  - [docs/new-node.md](docs/new-node.md) now points to it instead of the AD
+    domain controllers.
+
+**2026-11-19: the fork follows upstream to 9.2.31**
+
+- Merged upstream bump commit `30a00e01` (9.2.31), 125 upstream commits after
+  9.2.26.
+  - Only `debian/changelog` conflicted.
+  - Branding, Blue3 links and the removed subscription notice merged
+    unchanged, and upstream added no new branding points under `www/`.
+- Why now: upstream `libpve-storage-perl` 9.1.18 declares
+  `Breaks: pve-manager (<< 9.2.29)`.
+  - The nodes on 9.2.26+blue3.1 could not take that library or the others
+    released with it, security fixes included.
+  - spx3 had joined on stock 9.2.31.
+- Built on the build VM after bringing its packages to 9.2.31.
+- Installed and held on spx3, pr9, sgpu1 and spx1, one at a time, with the
+  cluster at 15 votes throughout.
+  - pr9 and sgpu1 rebooted into kernel 7.0.14-30.
+  - b3p1 waits: it has had no internet route since 2026-11-07.
+- [docs/upstream-sync.md](docs/upstream-sync.md):
+  - update the build VM first;
+  - apt over IPv4 only;
+  - every node needs to reach the Proxmox repository.
+
 ## 9.2.26+blue3.1 — Merge upstream pve-manager 9.2.26
+
+**2026-11-19: spx3 joins; the management-switch split**
+
+The package is unchanged, so the version stays the same.
+
+- spx3 joined with 3 votes, on a fresh install.
+  - The cluster now has 5 hosts, 15 votes and quorum 8, so any two hosts can
+    be down.
+  - spx3 has the same three-port layout as pr9 and sgpu1, and a storage
+    `spx3-ssd` on a RAID 1 of SSDs.
+  - It runs stock `pve-manager` 9.2.31 on hold until the fork is synced.
+- [docs/cluster.md](docs/cluster.md):
+  - the five-host quorum table;
+  - the 2–2 split of 2026-11-18: a management switch lost its unsaved
+    configuration, and both halves of the cluster went read-only;
+  - the one-side-only `pvecm expected` stopgap.
+- [docs/new-node.md](docs/new-node.md):
+  - do not `apt upgrade` a fresh node before the fork is held;
+  - what to do when upstream is ahead of the fork. `libpve-storage-perl`
+    9.1.18 breaks `pve-manager` older than 9.2.29.
 
 **2026-11-17: pr9 and sgpu1 join the cluster**
 

@@ -5,7 +5,11 @@ all:
 export PERLLIB=..
 
 .PHONY: check
-check: test-replication test-balloon test-vzdump test-osd test-ceph-health test-ceph-services test-ceph-auth test-ceph-key-migration test-ceph-lockbox-migration test-custom-cpu-models test-pvesh
+check: test-replication test-balloon test-vzdump test-osd test-ceph-health test-ceph-releases test-ceph-services test-ceph-auth test-ceph-key-migration test-ceph-lockbox-migration test-custom-cpu-models test-pvesh test-report test-access-log test-cluster-resources test-cluster-status test-bulk-migrate test-multipath-notification
+
+.PHONY: test-multipath-notification
+test-multipath-notification:
+	./MultipathNotification_test.pl
 
 .PHONY: test-balloon
 test-balloon:
@@ -36,6 +40,10 @@ test-osd:
 test-ceph-health:
 	./CephHealth_test.pl
 
+.PHONY: test-ceph-releases
+test-ceph-releases:
+	./CephReleases_test.pl
+
 .PHONY: test-ceph-services
 test-ceph-services:
 	./CephServices_test.pl
@@ -60,6 +68,26 @@ test-custom-cpu-models:
 .PHONY: test-pvesh
 test-pvesh:
 	./pvesh_test.pl
+
+.PHONY: test-report
+test-report:
+	./report_test.pl
+
+.PHONY: test-access-log
+test-access-log:
+	./AccessLog_test.pl
+
+.PHONY: test-cluster-resources
+test-cluster-resources:
+	./ClusterResources_test.pl
+
+.PHONY: test-cluster-status
+test-cluster-status:
+	./ClusterStatus_test.pl
+
+.PHONY: test-bulk-migrate
+test-bulk-migrate:
+	./BulkMigrate_test.pl
 
 .PHONY: install
 install:

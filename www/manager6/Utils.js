@@ -444,6 +444,27 @@ Ext.define('PVE.Utils', {
 
         renderNotFound: (what) => Ext.String.format(gettext('No {0} found'), what),
 
+        // monStoreErrors would mask the field of a combo box, not its picker list
+        monPickerStoreErrors: function (combo, store) {
+            let picker = combo.getPicker();
+            picker.mon(store, 'beforeload', function () {
+                picker.unmask();
+                delete picker.minHeight;
+            });
+            picker.mon(store.proxy, 'afterload', function (proxy, request, success) {
+                if (success) {
+                    Proxmox.Utils.setErrorMask(picker, false);
+                    return;
+                }
+                let error = request._operation.getError();
+                let msg = Proxmox.Utils.getResponseErrorMessage(error);
+                if (msg) {
+                    picker.minHeight = 100;
+                }
+                Proxmox.Utils.setErrorMask(picker, msg);
+            });
+        },
+
         get_kvm_osinfo: function (value) {
             var info = { base: 'Other' }; // default
             if (value) {
@@ -745,6 +766,23 @@ Ext.define('PVE.Utils', {
             rootdir: gettext('Container'),
             snippets: gettext('Snippets'),
             import: gettext('Import'),
+            'vm-vol': gettext('VM Disk'),
+            'vm-state': gettext('VM State'),
+            'ct-vol': gettext('Container Volume'),
+        },
+
+        genericContentType: {
+            'vm-vol': 'images',
+            'vm-state': 'images',
+            'ct-vol': 'rootdir',
+        },
+
+        // Whether the content types of a storage, an array or a comma separated list, allow the
+        // given type. A generic type allows its volume types and is allowed by any of them.
+        contentAllows: function (content, type) {
+            let generic = PVE.Utils.genericContentType;
+            let list = Ext.isString(content) ? content.split(',') : Ext.Array.from(content);
+            return list.some((ct) => ct === type || ct === generic[type] || generic[ct] === type);
         },
 
         // volume can be a full volume info object, in which case the format parameter is ignored, or
@@ -853,6 +891,12 @@ Ext.define('PVE.Utils', {
                 faIcon: 'building',
                 backups: false,
             },
+            nvmeof: {
+                name: 'NVMe over Fabrics',
+                ipanel: 'NVMeOFInputPanel',
+                faIcon: 'building',
+                backups: false,
+            },
             cephfs: {
                 name: 'CephFS',
                 ipanel: 'CephFSInputPanel',
@@ -896,11 +940,6 @@ Ext.define('PVE.Utils', {
                 ipanel: 'PBSInputPanel',
                 faIcon: 'floppy-o',
                 backups: true,
-            },
-            drbd: {
-                name: 'DRBD',
-                hideAdd: true,
-                backups: false,
             },
             esxi: {
                 name: 'ESXi',
@@ -1077,6 +1116,13 @@ Ext.define('PVE.Utils', {
                 .join(', ');
         },
 
+        // The configured content of a storage, where 'none' means that it holds no volumes.
+        format_storage_content: function (value) {
+            return value === 'none'
+                ? Proxmox.Utils.NoneText
+                : PVE.Utils.format_content_types(value);
+        },
+
         render_storage_content: function (value, metaData, record) {
             let data = record.data;
             let result;
@@ -1100,6 +1146,25 @@ Ext.define('PVE.Utils', {
                 result = data.volid.replace(/^.*?:(.*?\/)?/, '');
             }
             return Ext.String.htmlEncode(result);
+        },
+
+        copyToClipboard: function (text) {
+            let fail = (err) =>
+                Ext.Msg.alert(
+                    gettext('Error'),
+                    Ext.htmlEncode(
+                        Ext.String.format(
+                            gettext('Copying to the clipboard failed: {0}'),
+                            `${err}`,
+                        ),
+                    ),
+                );
+            // the browser has no clipboard API for a page that is not served securely
+            try {
+                navigator.clipboard.writeText(text).catch(fail);
+            } catch (err) {
+                fail(err);
+            }
         },
 
         render_serverity: function (value) {
@@ -1327,6 +1392,7 @@ Ext.define('PVE.Utils', {
                 const networkTypeMapping = {
                     fabric: 'fa fa-road',
                     zone: 'fa fa-th',
+                    vnet: 'fa fa-network-wired x-fa-pool-net x-fa-pool-net-grid',
                 };
 
                 return networkTypeMapping[record['network-type']] ?? '';
@@ -1394,7 +1460,7 @@ Ext.define('PVE.Utils', {
         // expecting the following format:
         // [v2:10.10.10.1:6802/2008,v1:10.10.10.1:6803/2008]
         render_ceph_osd_addr: function (value) {
-            value = value.trim();
+            value = Ext.htmlEncode(value.trim());
             if (value.startsWith('[') && value.endsWith(']')) {
                 value = value.slice(1, -1); // remove []
             }
@@ -2102,7 +2168,7 @@ Ext.define('PVE.Utils', {
             return value.replace(/(\\\\|\\n)/g, (match) => replace[match]);
         },
 
-        notesTemplateVars: ['cluster', 'guestname', 'node', 'vmid'],
+        notesTemplateVars: ['cluster', 'guestname', 'node', 'uid', 'vmid'],
 
         renderTags: function (tagstext, overrides) {
             let text = '';
@@ -2208,13 +2274,14 @@ Ext.define('PVE.Utils', {
             hastart: ['HA', gettext('Start')],
             hastop: ['HA', gettext('Stop')],
             imgcopy: ['', gettext('Copy data')],
-            imgdel: ['', gettext('Erase data')],
+            imgdel: ['', gettext('Destroy image')],
             lvmcreate: [gettext('LVM Storage'), gettext('Create')],
             lvmremove: ['Volume Group', gettext('Remove')],
             lvmthincreate: [gettext('LVM-Thin Storage'), gettext('Create')],
             lvmthinremove: ['Thinpool', gettext('Remove')],
             migrateall: ['', gettext('Bulk migrate VMs and Containers')],
             move_volume: ['CT', gettext('Move Volume')],
+            nvmedisconnect: ['NVMe-oF', gettext('Disconnect')],
             'pbs-download': ['VM/CT', gettext('File Restore Download')],
             pull_file: ['CT', gettext('Pull file')],
             push_file: ['CT', gettext('Push file')],

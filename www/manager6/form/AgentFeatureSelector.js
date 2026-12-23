@@ -46,6 +46,20 @@ Ext.define('PVE.form.AgentFeatureSelector', {
             },
         },
         {
+            xtype: 'proxmoxcheckbox',
+            boxLabel: gettext(
+                'Synchronize guest clock after resume, snapshot, rollback or migration',
+            ),
+            name: 'sync-time-on-resume',
+            reference: 'sync_time_on_resume',
+            bind: {
+                disabled: '{!enabled.checked}',
+            },
+            disabled: true,
+            uncheckedValue: '0',
+            defaultValue: '0',
+        },
+        {
             xtype: 'displayfield',
             userCls: 'pmx-hint',
             value: gettext('Make sure the QEMU Guest Agent is installed in the VM'),
@@ -75,6 +89,10 @@ Ext.define('PVE.form.AgentFeatureSelector', {
             delete values['freeze-fs'];
         }
 
+        if (!PVE.Parser.parseBoolean(values['sync-time-on-resume'])) {
+            delete values['sync-time-on-resume'];
+        }
+
         const agentstr = PVE.Parser.printPropertyString(values, 'enabled');
         return { agent: agentstr };
     },
@@ -87,8 +105,19 @@ Ext.define('PVE.form.AgentFeatureSelector', {
         }
         delete res['freeze-fs-on-backup'];
 
-        if (!Ext.isDefined(res['freeze-fs'])) {
-            res['freeze-fs'] = 1;
+        let defaults = {
+            enabled: 0,
+            fstrim_cloned_disks: 0,
+            'freeze-fs': 1,
+            'sync-time-on-resume': 0,
+        };
+        for (const [key, defaultValue] of Object.entries(defaults)) {
+            if (Ext.isDefined(res[key])) {
+                // the backend also accepts 'yes' or 'on', which a checkbox would load as unchecked
+                res[key] = PVE.Parser.parseBoolean(res[key]) ? 1 : 0;
+            } else {
+                res[key] = defaultValue;
+            }
         }
 
         this.callParent([res]);

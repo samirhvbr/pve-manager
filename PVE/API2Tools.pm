@@ -12,11 +12,13 @@ use URI;
 use PVE::Cluster;
 use PVE::DataCenterConfig; # so we can cfs-read datacenter.cfg
 use PVE::Exception qw(raise_param_exc);
+use PVE::File;
 use PVE::INotify;
 use PVE::RPCEnvironment;
 use PVE::SafeSyslog;
 use PVE::Storage::Plugin;
 use PVE::Tools;
+use PVE::pvecfg;
 
 # each rrd key for a resource will only exist once. The key format might be different though. Therefore return on first hit
 sub get_rrd_key {
@@ -270,6 +272,42 @@ sub get_resource_pool_guest_members {
     my $pool_members = [grep { $idlist->{$_} } keys %{ $data->{vms} }];
 
     return $pool_members;
+}
+
+my $PWT_BASE_DIR = '/usr/share/javascript/proxmox-widget-toolkit';
+my $PWT_FILE = "$PWT_BASE_DIR/proxmoxlib.js";
+
+sub pwt_base_dir {
+    return $PWT_BASE_DIR;
+}
+
+my $pwt_version_cache = {};
+
+sub read_pwt_version {
+    my $st = stat($PWT_FILE);
+    my $mtime = $st ? $st->mtime() : 0;
+
+    if (
+        !defined($pwt_version_cache->{version})
+        || $pwt_version_cache->{mtime} != $mtime
+    ) {
+        my $wtversionraw = PVE::File::file_read_first_line($PWT_FILE) // '';
+        my $wtversion = $wtversionraw =~ m|^// (.*)$| ? $1 : '';
+        $pwt_version_cache->{version} = $wtversion;
+        $pwt_version_cache->{mtime} = $mtime;
+    }
+
+    return $pwt_version_cache->{version};
+}
+
+# returns a combined pve-manager and proxmox-widget-toolkit version string
+# or undef if the pwt version was not readable or parseable
+sub ui_version {
+    my $manager_version = PVE::pvecfg::version_text();
+    my $pwt_version = read_pwt_version();
+    return undef if !$pwt_version;
+
+    return "$manager_version-$pwt_version";
 }
 
 1;

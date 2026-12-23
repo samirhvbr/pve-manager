@@ -153,6 +153,7 @@ Ext.define('PVE.CephCreateOsd', {
                     xtype: 'displayfield',
                     padding: '5 0 0 0',
                     userCls: 'pmx-hint',
+                    htmlEncode: false,
                     value:
                         'Note: Ceph is not compatible with disks backed by a hardware ' +
                         'RAID controller. For details see ' +
@@ -488,11 +489,7 @@ Ext.define('PVE.window.CephBulkRestartOSDs', {
             });
         };
 
-        // Warn before submit rather than letting the task error explain it. Only the checks
-
-        // the backend calls blocking, so an upgraded cluster is not warned about a restart
-
-        // that then succeeds.
+        // Warn before submit for checks the backend marks as blocking.
         Proxmox.Utils.API2Request({
             url: '/cluster/ceph/status',
             method: 'GET',
@@ -553,7 +550,7 @@ Ext.define('PVE.window.CephBulkRestartOSDs', {
                                     ' to be refused for the same reason, so check the cluster' +
                                     ' status first.',
                             ),
-                            Ext.String.htmlEncode(response.htmlStatus || response.status),
+                            response.htmlStatus || Ext.String.htmlEncode(response.status),
                         ),
                 );
                 hint.setHidden(false);
@@ -658,6 +655,7 @@ Ext.define('PVE.window.CephBulkRestartOSDs', {
                         {
                             xtype: 'displayfield',
                             itemId: 'healthHint',
+                            htmlEncode: false,
                             fieldLabel: gettext('Health Issues'),
                             hidden: true,
                         },
@@ -744,6 +742,10 @@ Ext.define('PVE.node.CephOsdTree', {
         xclass: 'Ext.app.ViewController',
 
         reload: function () {
+            this.reloadTree(true);
+        },
+
+        reloadTree: function (showMask) {
             let me = this;
             let view = me.getView();
             let vm = me.getViewModel();
@@ -751,9 +753,12 @@ Ext.define('PVE.node.CephOsdTree', {
             let sm = view.getSelectionModel();
             Proxmox.Utils.API2Request({
                 url: '/nodes/' + nodename + '/ceph/osd',
-                waitMsgTarget: view,
+                waitMsgTarget: showMask ? view : undefined,
                 method: 'GET',
                 failure: function (response, opts) {
+                    if (view.destroyed) {
+                        return;
+                    }
                     let msg = response.htmlStatus;
                     PVE.Utils.showCephInstallOrMask(view, msg, nodename, (win) =>
                         view.mon(win, 'cephInstallWindowClosed', () => {
@@ -762,6 +767,9 @@ Ext.define('PVE.node.CephOsdTree', {
                     );
                 },
                 success: function (response, opts) {
+                    if (view.destroyed) {
+                        return;
+                    }
                     let data = response.result.data;
                     let selected = view.getSelection();
                     let name;
@@ -871,13 +879,35 @@ Ext.define('PVE.node.CephOsdTree', {
             }
         },
 
+        clearDelayedReloads: function () {
+            for (const timer of this.delayedReloads ?? []) {
+                clearTimeout(timer);
+            }
+            this.delayedReloads = [];
+        },
+
         create_osd: function () {
             let me = this;
             let vm = this.getViewModel();
             Ext.create('PVE.CephCreateOsd', {
                 nodename: vm.get('nodename'),
-                taskDone: () => {
+                taskDone: (success) => {
+                    if (me.destroyed) {
+                        return;
+                    }
                     me.reload();
+                    if (!success) {
+                        return;
+                    }
+                    // OSD joins the CRUSH map only after its service starts, seconds after task end
+                    me.clearDelayedReloads();
+                    me.delayedReloads = [5000, 15000].map((delay) =>
+                        Ext.defer(() => {
+                            if (!me.destroyed) {
+                                me.reloadTree(false);
+                            }
+                        }, delay),
+                    );
                 },
             }).show();
         },
@@ -1118,14 +1148,14 @@ Ext.define('PVE.node.CephOsdTree', {
             if (!value && rec.data.osdtype === 'bluestore' && rec.data.type === 'osd') {
                 return 'N/A';
             }
-            return value;
+            return Ext.htmlEncode(value);
         },
 
         render_version: function (value, metadata, rec) {
             let vm = this.getViewModel();
             let versions = vm.get('versions');
             let icon = '';
-            let version = value || '';
+            let version = Ext.htmlEncode(value || '');
             let maxversion = vm.get('maxversion');
             if (value && PVE.Utils.compare_ceph_versions(value, maxversion) !== 0) {
                 let host_version = rec.parentNode?.data?.version || versions[rec.data.host] || '';
@@ -1145,7 +1175,7 @@ Ext.define('PVE.node.CephOsdTree', {
         },
 
         render_osd_val: function (value, metaData, rec) {
-            return rec.data.type === 'osd' ? value : '';
+            return rec.data.type === 'osd' ? Ext.htmlEncode(value) : '';
         },
         render_osd_weight: function (value, metaData, rec) {
             if (rec.data.type !== 'osd') {
@@ -1160,7 +1190,7 @@ Ext.define('PVE.node.CephOsdTree', {
             }
             let commit_ms = rec.data.commit_latency_ms,
                 apply_ms = rec.data.apply_latency_ms;
-            return apply_ms + ' / ' + commit_ms;
+            return Ext.htmlEncode(`${apply_ms} / ${commit_ms}`);
         },
 
         render_osd_size: function (value, metaData, rec) {
@@ -1170,6 +1200,8 @@ Ext.define('PVE.node.CephOsdTree', {
         control: {
             '#': {
                 selectionchange: 'set_selection_status',
+                // the controller is already gone when the view fires its destroy event
+                beforedestroy: 'clearDelayedReloads',
             },
         },
 
@@ -1199,7 +1231,7 @@ Ext.define('PVE.node.CephOsdTree', {
     columns: [
         {
             xtype: 'treecolumn',
-            text: 'Name',
+            text: gettext('Name'),
             dataIndex: 'name',
             width: 150,
             sorter: {
@@ -1208,7 +1240,7 @@ Ext.define('PVE.node.CephOsdTree', {
             },
         },
         {
-            text: 'Type',
+            text: gettext('Type'),
             dataIndex: 'type',
             hidden: true,
             align: 'right',
@@ -1222,13 +1254,13 @@ Ext.define('PVE.node.CephOsdTree', {
             renderer: Ext.htmlEncode,
         },
         {
-            text: 'OSD Type',
+            text: gettext('OSD Type'),
             dataIndex: 'osdtype',
             align: 'right',
             width: 100,
         },
         {
-            text: 'Bluestore Device',
+            text: gettext('Bluestore Device'),
             dataIndex: 'blfsdev',
             align: 'right',
             width: 75,
@@ -1236,7 +1268,7 @@ Ext.define('PVE.node.CephOsdTree', {
             renderer: Ext.htmlEncode,
         },
         {
-            text: 'DB Device',
+            text: gettext('DB Device'),
             dataIndex: 'dbdev',
             align: 'right',
             width: 75,
@@ -1244,7 +1276,7 @@ Ext.define('PVE.node.CephOsdTree', {
             renderer: Ext.htmlEncode,
         },
         {
-            text: 'WAL Device',
+            text: gettext('WAL Device'),
             dataIndex: 'waldev',
             align: 'right',
             renderer: 'render_wal',
@@ -1252,7 +1284,7 @@ Ext.define('PVE.node.CephOsdTree', {
             hidden: true,
         },
         {
-            text: 'Status',
+            text: gettext('Status'),
             dataIndex: 'status',
             align: 'right',
             renderer: 'render_status',
@@ -1265,21 +1297,21 @@ Ext.define('PVE.node.CephOsdTree', {
             renderer: 'render_version',
         },
         {
-            text: 'weight',
+            text: gettext('weight'),
             dataIndex: 'crush_weight',
             align: 'right',
             renderer: 'render_osd_weight',
             width: 90,
         },
         {
-            text: 'reweight',
+            text: gettext('reweight'),
             dataIndex: 'reweight',
             align: 'right',
             renderer: 'render_osd_weight',
             width: 90,
         },
         {
-            text: gettext('Used') + ' (%)',
+            text: gettext('Used (%)'),
             dataIndex: 'percent_used',
             align: 'right',
             renderer: function (value, metaData, rec) {
@@ -1298,14 +1330,14 @@ Ext.define('PVE.node.CephOsdTree', {
             width: 100,
         },
         {
-            text: 'Apply/Commit<br>Latency (ms)',
+            text: gettext('Apply/Commit<br>Latency (ms)'),
             dataIndex: 'apply_latency_ms',
             align: 'right',
             renderer: 'render_osd_latency',
             width: 120,
         },
         {
-            text: 'PGs',
+            text: gettext('PGs'),
             dataIndex: 'pgs',
             align: 'right',
             renderer: 'render_osd_val',
@@ -1348,7 +1380,7 @@ Ext.define('PVE.node.CephOsdTree', {
                 },
                 tpl: [
                     '<tpl if="osd">',
-                    'osd.{osd}:',
+                    'osd.{osd:htmlEncode}:',
                     '<tpl else>',
                     gettext('No OSD selected'),
                     '</tpl>',

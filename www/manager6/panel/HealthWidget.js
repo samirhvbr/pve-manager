@@ -17,12 +17,15 @@ Ext.define('PVE.widget.HealthWidget', {
         '<h3>{title}</h3>',
         '<i class="fa fa-5x {iconCls}"></i>',
         '<br /><br/>',
-        '{text}',
+        '{text:htmlEncode}',
         '<tpl if="hintHtml"><div class="pve-health-widget-hint">{hintHtml}</div></tpl>',
     ],
 
     updateHealth: function (data) {
-        var me = this;
+        let me = this;
+        if (!Object.entries(data).some(([key, value]) => me.data[key] !== value)) {
+            return;
+        }
         me.update(Ext.apply(me.data, data));
     },
 

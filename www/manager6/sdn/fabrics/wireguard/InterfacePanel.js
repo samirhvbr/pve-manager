@@ -1,7 +1,20 @@
 Ext.define('Pve.sdn.Fabric.WireGuard.Interface', {
     extend: 'Ext.data.Model',
     idProperty: 'name',
-    fields: ['name', 'ip', 'ip6', 'listen_port', 'peers'],
+    fields: [
+        'name',
+        'ip',
+        'ip6',
+        'listen_port',
+        {
+            name: 'peers',
+            // the peer selector publishes its selection as a new array, which only changes the
+            // interface if it has other peers
+            isEqual: (a, b) =>
+                (a?.length ?? 0) === (b?.length ?? 0) &&
+                (a ?? []).every((peer) => b.includes(peer)),
+        },
+    ],
 });
 
 Ext.define('Pve.sdn.Fabric.WireGuard.InterfacePeer', {
@@ -223,6 +236,20 @@ Ext.define('PVE.sdn.Fabric.WireGuard.InterfacePanel', {
                             text: gettext('Name'),
                             dataIndex: 'name',
                             flex: 1,
+                            // saving is blocked while any interface is invalid, so point out which
+                            renderer: function (value, metaData, record) {
+                                let name = Ext.htmlEncode(value);
+                                let panel = this.up('pveSDNFabricWireGuardInterfacePanel');
+                                if (!panel || panel.isInterfaceValid(record)) {
+                                    return name;
+                                }
+
+                                let error = Ext.htmlEncode(
+                                    Ext.htmlEncode(gettext('Invalid listen port or MTU')),
+                                );
+                                metaData.tdAttr = `data-qtip="${error}"`;
+                                return `${name} <i class="fa critical fa-exclamation-circle"></i>`;
+                            },
                         },
                         {
                             xtype: 'actioncolumn',
@@ -350,9 +377,19 @@ Ext.define('PVE.sdn.Fabric.WireGuard.InterfacePanel', {
                     xtype: 'proxmoxintegerfield',
                     fieldLabel: gettext('Listen Port'),
                     bind: '{selectedInterface.listen_port}',
+                    allowBlank: false,
                     minValue: 1,
                     maxValue: 65535,
                     isFormField: false,
+                    // publish invalid input as entered, so the interface does not silently keep
+                    // its previous value and the panel can block saving
+                    publishValue: function () {
+                        if (this.rendered) {
+                            let valid = this.getErrors().length === 0;
+                            let value = valid ? this.getValue() : this.getRawValue();
+                            this.publishState('value', value);
+                        }
+                    },
                 },
                 {
                     fieldLabel: gettext('IPv4 Address'),
@@ -367,6 +404,23 @@ Ext.define('PVE.sdn.Fabric.WireGuard.InterfacePanel', {
                     xtype: 'proxmoxtextfield',
                     emptyText: '2001:db8::1/64',
                     isFormField: false,
+                },
+                {
+                    fieldLabel: gettext('MTU'),
+                    bind: '{selectedInterface.mtu}',
+                    xtype: 'proxmoxintegerfield',
+                    minValue: 1280,
+                    maxValue: 65535,
+                    isFormField: false,
+                    // publish invalid input as entered, so the interface does not silently keep
+                    // its previous value and the panel can block saving
+                    publishValue: function () {
+                        if (this.rendered) {
+                            let valid = this.getErrors().length === 0;
+                            let value = valid ? this.getValue() : this.getRawValue();
+                            this.publishState('value', value);
+                        }
+                    },
                 },
                 {
                     xtype: 'pveSDNWireGuardPeerSelector',
@@ -385,6 +439,7 @@ Ext.define('PVE.sdn.Fabric.WireGuard.InterfacePanel', {
     ],
 
     previousDirty: false,
+    previousValid: true,
 
     controller: {
         xclass: 'Ext.app.ViewController',
@@ -402,7 +457,10 @@ Ext.define('PVE.sdn.Fabric.WireGuard.InterfacePanel', {
                 name = `wg${idx}`;
             }
 
-            let usedPorts = new Set(interfacesStore.getData().items.map((r) => r.data.listen_port));
+            // configured ports are strings
+            let usedPorts = new Set(
+                interfacesStore.getData().items.map((r) => Number(r.data.listen_port)),
+            );
             let listenPort = 51820;
             while (usedPorts.has(listenPort)) {
                 listenPort++;
@@ -413,6 +471,7 @@ Ext.define('PVE.sdn.Fabric.WireGuard.InterfacePanel', {
                 peers: [],
                 listen_port: listenPort,
                 isCreate: true,
+                mtu: 1420,
             });
 
             let interfaceGrid = me.lookupReference('interfaceGrid');
@@ -434,7 +493,8 @@ Ext.define('PVE.sdn.Fabric.WireGuard.InterfacePanel', {
         me.getViewModel().set('availablePeers', availablePeers);
     },
 
-    setNode: async function (node) {
+    // returns the peers that were left out, since their interface is not configured on the node
+    loadInterfaces: function (node) {
         let me = this;
 
         let ifaces = {};
@@ -461,6 +521,34 @@ Ext.define('PVE.sdn.Fabric.WireGuard.InterfacePanel', {
                 Ext.create('Pve.sdn.Fabric.WireGuard.InterfacePeer', peer),
             );
         }
+
+        me.getViewModel().set('currentNode', node);
+
+        me.setInterfaces(Object.values(ifaces));
+
+        me.selectFirstInterface();
+
+        return droppedPeers;
+    },
+
+    // replaces the interfaces, which also forgets the removed ones, unlike removing them
+    setInterfaces: function (interfaces) {
+        let me = this;
+
+        me.isLoading = true;
+        try {
+            me.getViewModel().getStore('interfaces').setData(interfaces);
+        } finally {
+            me.isLoading = false;
+        }
+    },
+
+    setNode: async function (node) {
+        let me = this;
+
+        me.loadedNode = node;
+
+        let droppedPeers = me.loadInterfaces(node);
         if (droppedPeers.length > 0) {
             console.warn(
                 `WireGuard: dropping ${droppedPeers.length} peer(s) referencing missing interfaces:`,
@@ -477,17 +565,20 @@ Ext.define('PVE.sdn.Fabric.WireGuard.InterfacePanel', {
             );
         }
 
-        me.getViewModel().set('currentNode', node);
-
-        me.isLoading = true;
-        try {
-            me.getViewModel().getStore('interfaces').setData(Object.values(ifaces));
-        } finally {
-            me.isLoading = false;
-        }
         me.previousDirty = false;
+    },
 
-        me.selectFirstInterface();
+    reset: function () {
+        let me = this;
+
+        if (me.loadedNode) {
+            // the dropped peers were already reported when loading the node
+            me.loadInterfaces(me.loadedNode);
+        } else {
+            me.setInterfaces([]);
+        }
+
+        me.refreshState();
     },
 
     isDirty: function () {
@@ -509,6 +600,56 @@ Ext.define('PVE.sdn.Fabric.WireGuard.InterfacePanel', {
         );
     },
 
+    isInterfaceValid: function (iface) {
+        let { listen_port: listenPort, mtu } = iface.data;
+
+        // configured values are strings, invalid input is published as entered
+        let isUnset = (value) => value === null || value === undefined || value === '';
+        let isInRange = (value, min, max) => {
+            let number = Number(value);
+            return Number.isInteger(number) && number >= min && number <= max;
+        };
+
+        return (
+            !isUnset(listenPort) &&
+            isInRange(listenPort, 1, 65535) &&
+            (isUnset(mtu) || isInRange(mtu, 1280, 65535))
+        );
+    },
+
+    isValid: function () {
+        let me = this;
+
+        if (me.isDisabled()) {
+            return true;
+        }
+
+        return me
+            .getViewModel()
+            .getStore('interfaces')
+            .getData()
+            .items.every((iface) => me.isInterfaceValid(iface));
+    },
+
+    refreshState: function () {
+        let me = this;
+
+        if (me.isLoading) {
+            return;
+        }
+        let dirtyStatus = me.isDirty();
+        if (dirtyStatus !== me.previousDirty) {
+            me.previousDirty = dirtyStatus;
+            me.fireEvent('dirtychange');
+        }
+
+        let validStatus = me.isValid();
+        if (validStatus !== me.previousValid) {
+            me.previousValid = validStatus;
+            me.fireEvent('validitychange', me, validStatus);
+        }
+    },
+
     initComponent: function () {
         let me = this;
 
@@ -516,25 +657,16 @@ Ext.define('PVE.sdn.Fabric.WireGuard.InterfacePanel', {
 
         let store = me.getViewModel().getStore('interfaces');
 
-        let refreshDirty = () => {
-            if (me.isLoading) {
-                return;
-            }
-            let dirtyStatus = me.isDirty();
-            if (dirtyStatus !== me.previousDirty) {
-                me.previousDirty = dirtyStatus;
-                me.fireEvent('dirtychange');
-            }
-        };
+        let refreshState = () => me.refreshState();
 
         me.lookupReference('peerSelector').on({
-            datachanged: refreshDirty,
-            update: refreshDirty,
+            datachanged: refreshState,
+            update: refreshState,
         });
         store.on({
-            add: refreshDirty,
-            remove: refreshDirty,
-            update: refreshDirty,
+            add: refreshState,
+            remove: refreshState,
+            update: refreshState,
         });
     },
 

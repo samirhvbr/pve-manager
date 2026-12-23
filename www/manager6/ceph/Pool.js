@@ -16,10 +16,8 @@ Ext.define('PVE.CephPoolInputPanel', {
 
         init: function (view) {
             let vm = this.getViewModel();
-            if (view.isCreate) {
-                vm.set('size', Number(view.defaultSize));
-                vm.set('minSize', Number(view.defaultMinSize));
-            }
+            vm.set('size', Number(view.defaultSize));
+            vm.set('minSize', Number(view.defaultMinSize));
         },
         sizeChange: function (field, val) {
             let vm = this.getViewModel();
@@ -244,6 +242,20 @@ Ext.define('PVE.CephPoolInputPanel', {
 
         return values;
     },
+
+    setValues: function (values) {
+        let me = this;
+        me.callParent([values]);
+        // the list entry the view model starts from may be outdated, and loading a different size
+        // suggests a min size, so take both values from the loaded status
+        let vm = me.getViewModel();
+        if (values.size !== undefined) {
+            vm.set('size', values.size);
+        }
+        if (values.min_size !== undefined) {
+            vm.set('minSize', values.min_size);
+        }
+    },
 });
 
 Ext.define('PVE.Ceph.PoolEdit', {
@@ -338,7 +350,7 @@ Ext.define(
                 minWidth: 100,
                 flex: 1,
                 align: 'right',
-                renderer: (v, meta, rec) => `${v}/${rec.data.min_size}`,
+                renderer: (v, meta, rec) => Ext.htmlEncode(`${v}/${rec.data.min_size}`),
                 dataIndex: 'size',
             },
             {
@@ -356,10 +368,11 @@ Ext.define(
                 dataIndex: 'pg_num_final',
                 renderer: function (value, metaData) {
                     if (!value) {
-                        value = '<i class="fa fa-info-circle faded"></i> n/a';
                         metaData.tdAttr = 'data-qtip="Needs pg_autoscaler module enabled."';
+                        return '<i class="fa fa-info-circle faded"></i> n/a';
+                    } else {
+                        return Ext.htmlEncode(value);
                     }
-                    return value;
                 },
             },
             {

@@ -2,7 +2,67 @@ Ext.define('PVE.panel.StorageBase', {
     extend: 'Proxmox.panel.InputPanel',
     controller: 'storageEdit',
 
+    statics: {
+        commonFields: function (isCreate, storageId) {
+            return {
+                id: {
+                    xtype: isCreate ? 'textfield' : 'displayfield',
+                    name: 'storage',
+                    value: storageId || '',
+                    fieldLabel: 'ID',
+                    vtype: 'StorageId',
+                    allowBlank: false,
+                },
+                nodes: {
+                    xtype: 'pveNodeSelector',
+                    name: 'nodes',
+                    reference: 'storageNodeRestriction',
+                    disabled: storageId === 'local',
+                    fieldLabel: gettext('Nodes'),
+                    emptyText: gettext('All') + ' (' + gettext('No restrictions') + ')',
+                    multiSelect: true,
+                    autoSelect: false,
+                },
+                enable: {
+                    xtype: 'proxmoxcheckbox',
+                    name: 'enable',
+                    checked: true,
+                    uncheckedValue: 0,
+                    fieldLabel: gettext('Enable'),
+                },
+            };
+        },
+
+        submitEnable: function (values) {
+            values.disable = values.enable ? 0 : 1;
+            delete values.enable;
+        },
+
+        volumeChainField: function (isCreate, type) {
+            return {
+                xtype: 'proxmoxcheckbox',
+                name: 'snapshot-as-volume-chain',
+                // TRANSLATORS: As in "a chain of volumes, each referencing the next one".
+                boxLabel: gettext('Allow Snapshots as Volume-Chain'),
+                deleteEmpty: !isCreate,
+                // can only allow to enable this on creation for storages that previously
+                // already supported qcow2 to avoid ambiguity with existing volumes.
+                disabled: !isCreate && type !== 'lvm',
+                checked: false,
+            };
+        },
+    },
+
     type: '',
+
+    setAdvancedVisible: function (visible) {
+        let me = this;
+
+        if (!me.emptyAdvanced) {
+            me.callParent([visible]);
+        }
+        me.down('pveContentTypeSelector')?.setShowVolumeTypes(visible);
+    },
 
     onGetValues: function (values) {
         let me = this;
@@ -13,8 +73,7 @@ Ext.define('PVE.panel.StorageBase', {
             delete values.storage;
         }
 
-        values.disable = values.enable ? 0 : 1;
-        delete values.enable;
+        PVE.panel.StorageBase.submitEnable(values);
 
         return values;
     },
@@ -22,35 +81,11 @@ Ext.define('PVE.panel.StorageBase', {
     initComponent: function () {
         let me = this;
 
-        me.column1.unshift({
-            xtype: me.isCreate ? 'textfield' : 'displayfield',
-            name: 'storage',
-            value: me.storageId || '',
-            fieldLabel: 'ID',
-            vtype: 'StorageId',
-            allowBlank: false,
-        });
+        let common = PVE.panel.StorageBase.commonFields(me.isCreate, me.storageId);
+        me.column1.unshift(common.id);
 
         me.column2 = me.column2 || [];
-        me.column2.unshift(
-            {
-                xtype: 'pveNodeSelector',
-                name: 'nodes',
-                reference: 'storageNodeRestriction',
-                disabled: me.storageId === 'local',
-                fieldLabel: gettext('Nodes'),
-                emptyText: gettext('All') + ' (' + gettext('No restrictions') + ')',
-                multiSelect: true,
-                autoSelect: false,
-            },
-            {
-                xtype: 'proxmoxcheckbox',
-                name: 'enable',
-                checked: true,
-                uncheckedValue: 0,
-                fieldLabel: gettext('Enable'),
-            },
-        );
+        me.column2.unshift(common.nodes, common.enable);
 
         const addAdvancedWidget = (widget) => {
             me.advancedColumn1 = me.advancedColumn1 || [];
@@ -78,20 +113,10 @@ Ext.define('PVE.panel.StorageBase', {
         const externalStorageManagedSnapshotSupport = ['dir', 'nfs', 'cifs', 'lvm'];
 
         if (externalStorageManagedSnapshotSupport.includes(me.type)) {
-            addAdvancedWidget({
-                xtype: 'proxmoxcheckbox',
-                name: 'snapshot-as-volume-chain',
-                // TRANSLATORS: As in "a chain of volumes, each referencing the next one".
-                boxLabel: gettext('Allow Snapshots as Volume-Chain'),
-                deleteEmpty: !me.isCreate,
-                // can only allow to enable this on creation for storages that previously already
-                // supported qcow2 to avoid ambiguity with existing volumes.
-                disabled: !me.isCreate && me.type !== 'lvm',
-                checked: false,
-            });
+            addAdvancedWidget(PVE.panel.StorageBase.volumeChainField(me.isCreate, me.type));
 
-            me.advancedColumnB = me.advancedColumnB || [];
             if (me.type === 'lvm') {
+                me.advancedColumnB = me.advancedColumnB || [];
                 me.advancedColumnB.unshift({
                     xtype: 'displayfield',
                     name: 'external-snapshot-hint-lvm',
@@ -99,12 +124,20 @@ Ext.define('PVE.panel.StorageBase', {
                     value: gettext('Keep Snapshots as Volume-Chain enabled if qcow2 images exist!'),
                 });
             }
-            me.advancedColumnB.unshift({
-                xtype: 'displayfield',
-                name: 'external-snapshot-hint',
-                userCls: 'pmx-hint',
-                value: gettext('Snapshots as Volume-Chain are a technology preview.'),
-            });
+        }
+
+        // The volume types of guests are only offered as content in the advanced mode, so a
+        // panel that can offer them needs the checkbox for it, even without advanced fields.
+        let offersVolumeTypes = [...me.column1, ...me.column2].some(
+            (field) =>
+                field.xtype === 'pveContentTypeSelector' &&
+                field.withVolumeTypes !== false &&
+                (!field.cts || PVE.Utils.contentAllows(field.cts, 'images')),
+        );
+        me.emptyAdvanced =
+            offersVolumeTypes && !me.advancedColumn1 && !me.advancedColumn2 && !me.advancedColumnB;
+        if (me.emptyAdvanced) {
+            me.advancedColumn1 = [];
         }
 
         me.callParent();
@@ -139,10 +172,13 @@ Ext.define('PVE.storage.BaseEdit', {
             type: me.type,
             isCreate: me.isCreate,
             storageId: me.storageId,
+            metadata: me.metadata,
         });
 
         Ext.apply(me, {
-            subject: PVE.Utils.format_storage_type(me.type),
+            subject: Ext.htmlEncode(
+                me.metadata?.['display-name'] || PVE.Utils.format_storage_type(me.type),
+            ),
             isAdd: true,
             bodyPadding: 0,
             items: {
@@ -155,7 +191,10 @@ Ext.define('PVE.storage.BaseEdit', {
                     {
                         xtype: 'pveBackupJobPrunePanel',
                         title: gettext('Backup Retention'),
-                        hasMaxProtected: true,
+                        // custom plugins do not necessarily support it
+                        hasMaxProtected:
+                            !me.metadata ||
+                            Object.hasOwn(me.metadata.schema, 'max-protected-backups'),
                         isCreate: me.isCreate,
                         keepAllDefaultForCreate: true,
                         showPBSHint: me.ipanel.isPBS,

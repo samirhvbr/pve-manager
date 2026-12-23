@@ -85,7 +85,7 @@ Ext.define('PVE.FirewallOptions', {
             add_log_row('log_level_forward');
             add_log_row('tcp_flags_log_level', 120);
             add_log_row('smurf_log_level');
-            add_boolean_row('nftables', gettext('nftables (tech preview)'), 0);
+            add_boolean_row('nftables', 'nftables', 0);
         } else if (me.fwtype === 'vm') {
             me.rows.enable = {
                 required: true,
@@ -110,7 +110,7 @@ Ext.define('PVE.FirewallOptions', {
             me.rows.log_ratelimit = {
                 header: gettext('Log rate limit'),
                 required: true,
-                defaultValue: gettext('Default') + ' (enable=1,rate1/second,burst=5)',
+                defaultValue: gettext('Default') + ' (enable=1,rate=1/second,burst=5)',
                 editor: {
                     xtype: 'pveFirewallLograteEdit',
                     defaultValue: 'enable=1',

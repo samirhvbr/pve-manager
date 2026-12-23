@@ -11,6 +11,8 @@ use PVE::DataCenterConfig;
 use PVE::Exception qw(raise_param_exc);
 use PVE::Firewall;
 use PVE::GuestHelpers;
+use PVE::GuestID;
+use PVE::GuestIdentity;
 use PVE::HA::Config;
 use PVE::HA::Env::PVE2;
 use PVE::INotify;
@@ -35,7 +37,9 @@ use PVE::API2::Cluster::Qemu;
 use PVE::API2::ClusterConfig;
 use PVE::API2::Firewall::Cluster;
 use PVE::API2::HAConfig;
+use PVE::API2::Multipath;
 use PVE::API2::ReplicationConfig;
+use PVE::API2::SAN::Cluster;
 
 my $have_sdn;
 eval {
@@ -98,6 +102,16 @@ __PACKAGE__->register_method({
 __PACKAGE__->register_method({
     subclass => "PVE::API2::Cluster::Ceph",
     path => 'ceph',
+});
+
+__PACKAGE__->register_method({
+    subclass => "PVE::API2::Multipath",
+    path => 'multipath',
+});
+
+__PACKAGE__->register_method({
+    subclass => "PVE::API2::SAN::Cluster",
+    path => 'san',
 });
 
 __PACKAGE__->register_method({
@@ -169,12 +183,14 @@ __PACKAGE__->register_method({
             { name => 'log' },
             { name => 'mapping' },
             { name => 'metrics' },
+            { name => 'multipath' },
             { name => 'notifications' },
             { name => 'nextid' },
             { name => 'options' },
             { name => 'qemu' },
             { name => 'replication' },
             { name => 'resources' },
+            { name => 'san' },
             { name => 'status' },
             { name => 'tasks' },
         ];
@@ -258,6 +274,10 @@ my sub can_access_network {
     # unknown sdn types in the returned array.
     return 0;
 }
+
+my $guest_identity_properties = PVE::GuestIdentity::meta_format_properties();
+$_->{description} =~ s/\.?$/ (for types 'qemu' and 'lxc')./
+    for values $guest_identity_properties->%*;
 
 __PACKAGE__->register_method({
     name => 'resources',
@@ -474,6 +494,7 @@ __PACKAGE__->register_method({
                     optional => 1,
                     default => 0,
                 },
+                $guest_identity_properties->%*,
                 network => {
                     description => "The name of a Network entity (for type 'network').",
                     type => "string",
@@ -551,8 +572,9 @@ __PACKAGE__->register_method({
 
         # we try to generate 'numbers' by using "$X + 0"
         if (!$param->{type} || $param->{type} eq 'vm') {
+            # copied into the entry as they are, unlike 'meta', which only provides the identity
             my $prop_list = [qw(lock tags)];
-            my $props = PVE::Cluster::get_guest_config_properties($prop_list);
+            my $props = PVE::Cluster::get_guest_config_properties([@$prop_list, 'meta']);
 
             for my $vmid (sort keys %$idlist) {
 
@@ -591,6 +613,12 @@ __PACKAGE__->register_method({
                     if (defined(my $value = $props->{$vmid}->{$prop})) {
                         $entry->{$prop} = $value;
                     }
+                }
+
+                my $identity = PVE::GuestIdentity::parse_identity($props->{$vmid}->{meta});
+                if ($identity) {
+                    $entry->{uid} = $identity->{uid};
+                    $entry->{rtime} = int($identity->{rtime}) if defined($identity->{rtime});
                 }
 
                 if (
@@ -813,7 +841,7 @@ __PACKAGE__->register_method({
         if ($rpcenv->check($authuser, '/', ['Sys.Audit'], 1)) {
             $res = $datacenter_config;
         } else {
-            for my $k (qw(console tag-style)) {
+            for my $k (qw(console tag-style token-policy)) {
                 $res->{$k} = $datacenter_config->{$k} if exists $datacenter_config->{$k};
             }
         }
@@ -910,6 +938,13 @@ __PACKAGE__->register_method({
                     description =>
                         '[cluster] Indicates if there is a majority of nodes online to make decisions',
                 },
+                'cluster-id' => {
+                    type => 'string',
+                    optional => 1,
+                    description =>
+                        '[cluster] Random identifier of the cluster. A standalone node'
+                        . ' reports its own identifier on its node entry.',
+                },
                 nodeid => {
                     type => 'integer',
                     optional => 1,
@@ -950,6 +985,7 @@ __PACKAGE__->register_method({
         my $members = PVE::Cluster::get_members();
         my $nodename = PVE::INotify::nodename();
         my $rrd = PVE::Cluster::rrd_dump();
+        my $cluster_id = eval { PVE::Cluster::get_cluster_id() };
 
         if ($members) {
             my $res = [];
@@ -963,6 +999,7 @@ __PACKAGE__->register_method({
                         version => $d->{version},
                         name => $d->{name},
                         quorate => $d->{quorate},
+                        defined($cluster_id) ? ('cluster-id' => $cluster_id) : (),
                     };
             }
 
@@ -1004,6 +1041,7 @@ __PACKAGE__->register_method({
                 nodeid => 0,
                 online => 1,
                 level => $sublevel,
+                defined($cluster_id) ? ('cluster-id' => $cluster_id) : (),
             }];
         }
     },
@@ -1035,8 +1073,13 @@ __PACKAGE__->register_method({
         my $idlist = $vmlist->{ids} || {};
 
         if (my $vmid = $param->{vmid}) {
-            return $vmid if !defined($idlist->{$vmid});
-            raise_param_exc({ vmid => "VM $vmid already exists" });
+            raise_param_exc({ vmid => "guest ID $vmid is already in use" })
+                if defined($idlist->{$vmid});
+
+            eval { PVE::GuestID::assert_id_satisfies_next_id_settings($vmid) };
+            raise_param_exc({ vmid => $@ }) if $@;
+
+            return $vmid;
         }
 
         my $dc_conf = PVE::Cluster::cfs_read_file('datacenter.cfg');
@@ -1045,8 +1088,13 @@ __PACKAGE__->register_method({
         my $lower = $next_id->{lower} // 100;
         my $upper = $next_id->{upper} // (1000 * 1000); # note, lower than the schema-maximum
 
-        for (my $i = $lower; $i < $upper; $i++) {
-            return $i if !defined($idlist->{$i});
+        if ($next_id->{unique}) {
+            my $id = PVE::GuestID::get_next_unused_id($lower);
+            return $id if $id < $upper;
+        } else {
+            for (my $i = $lower; $i < $upper; $i++) {
+                return $i if !defined($idlist->{$i});
+            }
         }
 
         die "unable to get any free VMID in range [$lower, $upper]\n";

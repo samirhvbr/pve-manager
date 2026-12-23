@@ -150,6 +150,19 @@ my $assert_mon_prerequisites = sub {
     }
 };
 
+my $assert_mon_release_supported = sub {
+    my ($rados) = @_;
+
+    my $monmap = $rados->mon_command({ prefix => 'mon dump' });
+    my $required = $monmap->{min_mon_release} or return;
+    my ($version, undef, $parts) = PVE::Ceph::Tools::get_local_version(1);
+    return if !defined($version) || $parts->[0] >= $required;
+
+    my $name = ucfirst($monmap->{min_mon_release_name});
+    die "installed Ceph $version is older than release $required ($name) required by the"
+        . " monitors of the cluster - upgrade Ceph on this node first\n";
+};
+
 my $assert_mon_can_remove = sub {
     my ($monhash, $monlist, $monid, $mondir) = @_;
 
@@ -163,7 +176,8 @@ my $assert_mon_can_remove = sub {
     }
 
     die "monitor filesystem '$mondir' does not exist on this node\n" if !-d $mondir;
-    die "can't remove last monitor\n" if scalar($monlist->@*) <= 1;
+    die "can't remove last monitor\n"
+        if !grep { defined($_->{name}) && $_->{name} ne $monid } $monlist->@*;
 };
 
 my $remove_addr_from_mon_host = sub {
@@ -368,6 +382,7 @@ __PACKAGE__->register_method({
         if (!defined($rados) && !$is_first_monitor) {
             die "Could not connect to ceph cluster despite configured monitors\n";
         }
+        $assert_mon_release_supported->($rados) if defined($rados);
 
         my $monid = $param->{monid} // $param->{node};
         my $monsection = "mon.$monid";
@@ -646,10 +661,11 @@ __PACKAGE__->register_method({
                             last;
                         }
                     }
+                    my $conf_addr = $cfg->{$monsection}->{public_addr};
+                    push $addrs->@*, $conf_addr if !scalar($addrs->@*) && $conf_addr;
 
                     $assert_mon_can_remove->($monhash, $monlist, $monid, $mondir);
 
-                    # this also stops the service
                     $rados->mon_command(
                         { prefix => "mon remove", name => $monid, format => 'plain' });
 
@@ -680,9 +696,11 @@ __PACKAGE__->register_method({
                     }
 
                     cfs_write_file('ceph.conf', $cfg);
+                    for my $action (qw(stop disable)) {
+                        eval { PVE::Ceph::Services::ceph_service_cmd($action, $monsection) };
+                        warn $@ if $@;
+                    }
                     File::Path::remove_tree($mondir);
-                    eval { PVE::Ceph::Services::ceph_service_cmd('disable', $monsection) };
-                    warn $@ if $@;
                     PVE::Ceph::Services::broadcast_ceph_services();
                 },
             );

@@ -64,6 +64,8 @@ Ext.define('PVE.guest.Summary', {
                 xtype: 'pmxNotesView',
                 flex: 1,
                 padding: template ? '5' : '0 0 0 5',
+                // acts as minimum height under stretchmax while letting long notes scroll
+                height: template ? undefined : 350,
                 itemId: 'notesview',
                 pveSelNode: me.pveSelNode,
             },
@@ -75,10 +77,9 @@ Ext.define('PVE.guest.Summary', {
             items = [
                 {
                     xtype: 'container',
-                    height: 300,
                     layout: {
                         type: 'hbox',
-                        align: 'stretch',
+                        align: 'stretchmax',
                     },
                     items: items,
                 },

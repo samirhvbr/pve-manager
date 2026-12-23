@@ -196,6 +196,19 @@ Ext.define('PVE.node.Config', {
                     nodename: nodename,
                     editOptions: {
                         enableBridgeVlanIds: true,
+                        enableIpForward: true,
+                        vrfSelector: {
+                            xtype: 'pveSDNZoneSelector',
+                            running: true,
+                            vrfOnly: true,
+                            valueField: 'vrf',
+                            displayField: 'vrf',
+                            editable: true,
+                            forceSelection: false,
+                            anyMatch: true,
+                            maxLength: 15,
+                            notFoundIsValid: true,
+                        },
                     },
                     onlineHelp: 'sysadmin_network_configuration',
                 },
@@ -257,15 +270,28 @@ Ext.define('PVE.node.Config', {
                 url: '/api2/extjs/nodes/' + nodename + '/journal',
             });
 
-            if (caps.nodes['Sys.Modify']) {
-                me.items.push({
+            me.items.push({
+                xtype: 'proxmoxAccessLogView',
+                title: gettext('Access Log'),
+                iconCls: 'fa fa-history',
+                groups: ['services'],
+                itemId: 'access-log',
+                url: `/api2/extjs/nodes/${nodename}/access-log`,
+            });
+        }
+
+        if (caps.nodes['Sys.Audit'] || caps.nodes['Sys.Modify']) {
+            me.items.push(
+                {
                     xtype: 'proxmoxNodeAPT',
                     title: gettext('Updates'),
                     iconCls: 'fa fa-refresh',
                     expandedOnInit: true,
-                    disabled: !caps.nodes['Sys.Console'],
                     // do we want to link to system updates instead?
                     itemId: 'apt',
+                    canRefresh: !!caps.nodes['Sys.Modify'],
+                    canShowChangelog: !!caps.nodes['Sys.Modify'],
+                    canShowUpdateChangelogs: true,
                     upgradeBtn: {
                         xtype: 'pveConsoleButton',
                         disabled: Proxmox.UserName !== 'root@pam',
@@ -274,15 +300,27 @@ Ext.define('PVE.node.Config', {
                         nodename: nodename,
                     },
                     nodename: nodename,
-                });
-
-                me.items.push({
+                },
+                {
                     xtype: 'proxmoxNodeAPTRepositories',
                     title: gettext('Repositories'),
                     iconCls: 'fa fa-files-o',
                     itemId: 'aptrepositories',
                     nodename: nodename,
+                    canModify: !!caps.nodes['Sys.Modify'],
                     onlineHelp: 'sysadmin_package_repositories',
+                    groups: ['apt'],
+                },
+            );
+            // unlike listing updates, reading the history needs Sys.Audit
+            if (caps.nodes['Sys.Audit']) {
+                me.items.push({
+                    xtype: 'proxmoxNodeAPTHistory',
+                    title: gettext('History'),
+                    iconCls: 'fa fa-history',
+                    itemId: 'apthistory',
+                    nodename: nodename,
+                    canShowTermLog: !!caps.nodes['Sys.Syslog'],
                     groups: ['apt'],
                 });
             }
@@ -357,6 +395,37 @@ Ext.define('PVE.node.Config', {
                     groups: ['storage'],
                     xtype: 'pveZFSList',
                 },
+            );
+        }
+
+        // the LUN, iSCSI and NVMe over Fabrics reads of the node accept either privilege
+        if (caps.nodes['Sys.Audit'] || caps.storage['Datastore.Allocate']) {
+            me.items.push(
+                {
+                    xtype: 'pveSANLunList',
+                    title: 'SAN',
+                    itemId: 'san',
+                    iconCls: 'fa fa-cubes',
+                },
+                {
+                    xtype: 'pveISCSITargetTree',
+                    title: 'iSCSI',
+                    itemId: 'san-iscsi',
+                    iconCls: 'fa fa-bullseye',
+                    groups: ['san'],
+                },
+                {
+                    xtype: 'pveNVMeOFControllerList',
+                    title: 'NVMe over Fabrics',
+                    itemId: 'san-nvmeof',
+                    iconCls: 'fa fa-plug',
+                    groups: ['san'],
+                },
+            );
+        }
+
+        if (caps.nodes['Sys.Audit']) {
+            me.items.push(
                 {
                     xtype: 'pveNodeCephStatus',
                     title: 'Ceph',

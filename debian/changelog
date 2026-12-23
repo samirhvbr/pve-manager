@@ -1,3 +1,720 @@
+pve-manager (9.3.1+blue3.1) trixie; urgency=medium
+
+  * merge upstream 9.3.1 into the Blue3 Cloud fork; branding, Blue3 links
+    and subscription-notice removal carried over, including to the version
+    text in the header, which upstream reworked
+
+ -- Blue3 <samir@blue3.com.br>  Wed, 23 Dec 2026 15:20:00 -0300
+
+pve-manager (9.3.1) trixie; urgency=medium
+
+  * ui: container network: load configured network devices independently
+    of runtime interface queries, so a slow or failing interface lookup
+    no longer hides configured interfaces, and show the actual API error
+    message if loading the configuration fails. Avoid updating or
+    masking the view after navigating away from it or when a newer
+    reload is already in progress.
+
+ -- Proxmox Support Team <support@proxmox.com>  Wed, 25 Nov 2026 12:37:47 +0100
+
+pve-manager (9.3.0) trixie; urgency=medium
+
+  * bump for Proxmox VE 9.3.
+
+ -- Proxmox Support Team <support@proxmox.com>  Wed, 25 Nov 2026 01:08:09 +0100
+
+pve-manager (9.2.41) trixie; urgency=medium
+
+  * ui: SAN:
+    - also detect disabled storages of external storage plugins when opening
+      the LUN wipe confirmation, so the confirmation still asks to verify
+      that no storage plugin uses the LUN.
+    - when adding a multipath entry, also check a WWID that was typed before
+      the node's LUN list finished loading, so that Enter no longer adds only
+      a part of a listed WWID. A part of a WWID that the list does not offer,
+      for example of an NVMe namespace, no longer counts as invalid.
+
+  * ui: storage wizard: fall back to the General tab after a failed add when
+    returned field errors do not match any form field, instead of staying on
+    the last step.
+
+  * ui: container network: list network devices without a MAC address. Before,
+    such a device aborted listing the network devices of the container.
+
+  * ui: guest identity: for a guest on a node with a Proxmox VE version older
+    than 9.2.33, say that the ID gets assigned with the next configuration
+    change on a node with 9.2.33 or newer, as older nodes assign none.
+
+ -- Proxmox Support Team <support@proxmox.com>  Tue, 24 Nov 2026 23:52:14 +0100
+
+pve-manager (9.2.40) trixie; urgency=medium
+
+  * fix #8206: ui: ceph: make the column headers of the OSD list translatable.
+
+  * ui: storage: add wizard:
+    - keep the input of a guided SAN setup when going back to the type list.
+      Enter in the empty search then goes on with the selected setup.
+    - select the first entry of a category on a click on its header.
+    - show the general settings after a failed add without a field error, as
+      the cause, like a path or server the node cannot use, is usually there.
+    - check NVMe over Fabrics portals while they are typed, and start no
+      discovery for an invalid one.
+
+  * ui: datacenter: storage: show the icon of each storage type in the tree,
+    as in the Add Storage wizard.
+
+  * ui: SAN:
+    - offer the LUNs of the node without a multipath entry or a managing
+      storage in a list when adding a multipath entry, instead of requiring
+      the WWID to be typed.
+    - let the ID of a LUN be selected and copied in the wipe confirmation.
+    - explain the Multipath column of the LUN list in a tooltip.
+    - if a storage of an external plugin is configured, ask in the wipe
+      confirmation to also make sure that no storage plugin uses the LUN, as
+      the checks before a wipe do not see the LUNs of such plugins.
+
+  * ui: migrate: always check the preconditions for the selected target.
+    Before, the window could warn on opening that the target lacks conntrack
+    state support and then migrate without it, show the results of a
+    previously selected target, or allow migrating to an offline node.
+
+  * ui: guest context menu: keep the menu usable for a guest with a volume on
+    a removed storage. Before, an error window opened over it and blocked it.
+
+  * ui: ceph: reload the OSD tree again 5 and 15 seconds after creating an
+    OSD, so that the new OSD shows up without a manual reload.
+
+ -- Proxmox Support Team <support@proxmox.com>  Tue, 24 Nov 2026 22:05:53 +0100
+
+pve-manager (9.2.39) trixie; urgency=medium
+
+  * ui: guest identity: show the UID as plain text instead of in a text box
+    that looked editable. If the guest has no UID yet, grey out the
+    placeholder and hide the copy button.
+
+  * pvestatd: multipath notifications:
+    - keep the highest path count of a LUN for its problem notification.
+      Before, paths that the kernel removed before the notification was sent
+      were missing from it, and a map left optimal with its remaining paths
+      counted as recovered.
+    - also combine the recovery of a LUN without an expected path count,
+      whose failed paths the kernel removed, with the recoveries of other
+      LUNs one check apart into one notification. Before, it got a separate
+      notification once its paths came back.
+    - retry a problem notification that could not be queued only while the
+      problem lasts. Before, it was sent later even if the LUN had recovered
+      by then, and the recovery notification waited for it.
+    - pass a defined set of fields per LUN to the notification templates,
+      including the usable paths out of those the LUN has or should have, as
+      Datacenter > SAN shows them. The default templates now say, for
+      example, "2/4 paths usable" instead of "2/2 paths active (4 expected)".
+
+  * postinst: warn or, if possible, regenerate the NVMe host NQN and host ID
+    that all arm64 systems installed from the Proxmox VE 9.2-1 ISO share, as
+    NVMe over Fabrics targets identify hosts by them. If the system already
+    uses NVMe over Fabrics and still has the static ID, only print a warning
+    with the commands to replace them, as a target that only allows the
+    current NQN would refuse a new one.
+
+  * ui: cluster join: include the Proxmox VE version of the cluster in the
+    join information, if the cluster provides it with pve-cluster 9.1.17 or
+    newer. The join dialog then points out a version mismatch: a different
+    minor version shows a hint to upgrade the older side first, a different
+    major version shows a warning, as mixed major versions are only meant to
+    exist during an upgrade. Joining remains possible in both cases.
+
+  * ui: datacenter options: next-id: check in the edit window that the upper
+    boundary is above the lower one, instead of only failing on save, and
+    allow an upper boundary of 1,000,000,000, so that the range can include
+    the highest guest ID.
+
+  * report: include custom QEMU CPU models.
+
+  * ui: guest summary: let the row with the status and notes panels grow to
+    fit the status panel. Before, a status title that wrapped into a second
+    line, for example for a container with a long name, cut off the IP
+    addresses and their More button.
+
+  * ui: san:
+    - show 'open-iscsi not installed' instead of the initiator name for nodes
+      without open-iscsi, in the node list of the SAN view and of the guided
+      iSCSI setup. The setup refuses to continue with such a node selected,
+      as it cannot activate the iSCSI storage there.
+    - Node > SAN > iSCSI: do not show an initiator name that a removed but
+      not purged open-iscsi left behind.
+    - update the toolbar buttons of the LUN lists when the selected LUN
+      changes on a reload. Before, Edit Entry and Remove Entry stayed enabled
+      after the multipath entry of the LUN was removed, or disabled after one
+      was added, until another LUN was selected, and Enable Multipath stayed
+      enabled after multipath was enabled.
+
+ -- Proxmox Support Team <support@proxmox.com>  Tue, 24 Nov 2026 08:16:16 +0100
+
+pve-manager (9.2.38) trixie; urgency=medium
+
+  * ui: storage: Add now opens a wizard. Its first step lists the storage types
+    and guided setups, grouped and searchable, and the steps of the chosen
+    entry follow in the same window.
+
+  * ui: storage: add a dialog for NVMe over Fabrics storages with subsystem
+    discovery, and a guided setup for shared LVM on an NVMe over Fabrics
+    namespace.
+
+  * ui: node: list the NVMe over Fabrics controllers of a node under Node > SAN,
+    with the option to disconnect one.
+
+  * ui: SAN: show the NVMe host NQN of each node, and when a namespace uses the
+    native NVMe multipath.
+
+  * pvestatd: notify about lost and restored paths of NVMe over Fabrics
+    namespaces, like for multipath maps.
+
+  * report: include the NVMe host NQN and the NVMe subsystems of the node.
+
+  * ui: storage: iSCSI setup: wait for a complete portal before discovering
+    targets, ignore the answer for a portal that was replaced meanwhile, and
+    ignore spaces around a typed portal.
+
+  * ui: storage: RBD and CephFS: avoid errors when the Ceph monitors, pools or
+    file systems cannot be loaded, for example without Ceph on the node, or when
+    the dialog was closed meanwhile.
+
+  * ui: ceph pool: fix the empty min size field when editing a pool.
+
+  * api: network: refuse Mako template tags in the OVS options, as ifupdown2
+    renders the whole interfaces file as a template when python3-mako is
+    installed.
+
+ -- Proxmox Support Team <support@proxmox.com>  Mon, 23 Nov 2026 07:38:33 +0100
+
+pve-manager (9.2.37) trixie; urgency=medium
+
+  * ui: show a "New version" notice with a Reload UI button in the top bar
+    after pve-manager or proxmox-widget-toolkit got updated on the node. An open
+    web interface keeps running the code it was loaded with, which may no longer
+    fit the updated backend. The '/nodes/{node}/version' API endpoint now also
+    returns a 'ui-version' string for this.
+
+  * ui: guest summary: show the guest identity through an info button in the
+    header of the status panel instead of a row of its own, which broke the
+    layout of the panel. The button shows the unique ID on hover and opens the
+    details, which now also offer to copy the unique ID.
+
+  * ui: health status: keep a text selection, for example of the cluster ID in
+    the datacenter summary. The status got redrawn every three seconds, even if
+    nothing changed, which cleared the selection.
+
+  * ui: resource grids: also find guests by their full unique ID in the search
+    field, for example in Datacenter > Search, like the global search does.
+
+ -- Proxmox Support Team <support@proxmox.com>  Sun, 22 Nov 2026 18:50:00 +0100
+
+pve-manager (9.2.36) trixie; urgency=medium
+
+  * api: ceph: mon: allow destroying a second monitor that never joined the
+    quorum on a cluster with a single monitor.
+
+  * ui: migrate: drop the hint about a target node that reports no version,
+    which is no longer refused for keeping the guest identity.
+
+  * ui: storage: add storages through a searchable list that drops down below
+    Add, with all storage types and the guided setups for shared LVM on a SAN
+    LUN, grouped by what they add and with a short description of each
+    built-in entry.
+
+  * ui: storage: show LVM storages below their base storage, with their volume
+    group, and None for a storage without content.
+
+  * ui: show the SAN view as a Datacenter menu entry of its own, right after
+    Storage, with the guided setups under Add Shared LVM and the multipath
+    overrides in its main toolbar.
+
+  * ui: san: show the usable out of the existing or expected paths of a LUN,
+    for example 2/2, instead of words such as Optimal, list every state that
+    is not fine with its nodes, and add Paths by Node for a LUN.
+
+  * ui: multipath entry: warn that queued I/O can hang guests if a LUN does not
+    come back, and fill in the WWID of a selected LUN when adding an entry.
+
+  * ui: storage wizard: ask for one ID and derive the names of the volume group
+    and of an iSCSI storage that the setup adds, and select the iSCSI nodes in
+    the list of initiator names.
+
+  * ui: storage wizard: exclude LUNs with detected data, suggest the portals of
+    existing iSCSI storages, and check the volume group name before creating
+    the storage.
+
+  * ui: storage wizard: remove an iSCSI storage that the setup added when it is
+    closed before the end, and only warn about nodes that still lack the LUN
+    in the result.
+
+  * ui: storage wizard: never send a target found through a previous portal,
+    and keep Next disabled if the storage list fails to load.
+
+  * ui: clearer wording in the SAN views and guided setups, for example
+    "Multipath Setup" for the node state and "No use detected" for a LUN, and
+    hints on volume-chain snapshots and on the expected paths of a Fibre
+    Channel setup.
+
+  * pvestatd: notify about lost and restored paths of SAN LUNs, per node with
+    the notification type 'multipath'.
+
+  * api: mount the SAN endpoints below '/cluster/san' and '/nodes/{node}/san',
+    as moved by the storage library. The old paths are not kept.
+
+ -- Proxmox Support Team <support@proxmox.com>  Sun, 22 Nov 2026 00:30:58 +0100
+
+pve-manager (9.2.35) trixie; urgency=medium
+
+  * fix #6357: api: node dns: return all search domains. Before, only the
+    first one was returned, so saving the DNS settings of a node again
+    dropped the others.
+
+  * ui: search: find guests by their unique ID, as reported by backup
+    software and other tools, and add a Unique ID column, hidden by default,
+    to the resource grids.
+
+  * ceph: Ceph 21.2 Umbrella is now supported as opt-in, after its release on
+    2026-10-28. Tentacle stays the default release for new Ceph setups.
+
+  * fix #8011: pveceph: install: default to the newest Ceph release running
+    on the other cluster nodes, as the web UI wizard already does. Before, a
+    node joining a cluster got the default release for new setups. With a
+    manually configured repository for the cluster's release, the
+    installation then failed, and with a newer release in the cluster, the
+    monitor of the node never joined the quorum. If the cluster's release is
+    not available on the node, the installation now asks for an explicit
+    '--version'.
+
+  * api: ceph: releases: mark the release as default that 'pveceph install'
+    installs on the node without an explicit version, which accounts for the
+    release running in the cluster.
+
+  * ui: ceph wizard: preselect the default release reported by the API.
+    Before, the release detected in the cluster could be overwritten while
+    loading, so a node joining an Umbrella cluster could get Tentacle
+    preselected.
+
+  * api: ceph: monitor:
+    - refuse to create a monitor older than the minimum release the cluster
+      requires. Such a monitor never joins the quorum, yet its creation task
+      reported success.
+    - fully clean up a monitor that never joined the quorum when destroying
+      it. Before, its address stayed in 'mon_host' and its service kept
+      running, so creating it again failed.
+
+  * ui: sdn: zone: allow removing all static routes and disabling the
+    dedicated VRF in one edit, which failed before.
+
+  * ui: sdn: fabrics: do not offer WireGuard interfaces for OSPF and BGP
+    fabrics in a zone, as their routes do not work in the VRF. Interfaces
+    that are already used are still listed with a warning, so they can be
+    removed.
+
+  * ui: sdn: fabrics: wireguard:
+    - block saving with an invalid MTU or listen port and mark the affected
+      interfaces. Before, the previous value was saved silently.
+    - show the persistent keepalive of neighbors, and '-' for values that
+      WireGuard does not report.
+    - let 'Reset' also restore the interfaces of a node.
+    - do not propose a listen port that is already in use for a new
+      interface.
+    - do not mark an unchanged node as modified, which enabled 'OK' and
+      'Reset' right away.
+
+  * ui: sdn: fabrics: add a reload button to the routes, neighbors and
+    interfaces of all fabrics.
+
+ -- Proxmox Support Team <support@proxmox.com>  Sat, 21 Nov 2026 20:58:35 +0100
+
+pve-manager (9.2.34) trixie; urgency=medium
+
+  * ui: guest identity: load the details without a load mask, which only
+    flashed over the view, and ignore replies that arrive after their view is
+    gone. The Details button could otherwise open the window for a guest that
+    is no longer selected.
+
+  * SAN: add views and a guided setup for SAN storage with the cluster-wide
+    multipath management of the storage layer:
+    - Datacenter > Storage > SAN shows the multipath state of every node and of
+      the LUNs that Proxmox VE manages or has a storage on, and edits the
+      multipath entries and the array settings.
+    - its Guided Setup sets up shared LVM on a LUN: for iSCSI it connects or
+      reuses a target, with the initiator names of the nodes at hand, for Fibre
+      Channel it takes a LUN the nodes already see. It ends with the state of
+      the LUN on every node.
+    - Node > SAN lists the LUNs of a node with their paths, usage, target and
+      LUN number, can wipe a LUN that no storage uses after a confirmation, and
+      shows the iSCSI targets and sessions.
+    - the iSCSI dialog gets the Multipath option, the LVM dialog checks Shared
+      when a base storage is selected, and both point to the SAN view.
+
+  * pvestatd: apply the cluster-wide multipath configuration on every node and
+    report the multipath state of the node, before the storage status update,
+    which can block while all paths of a LUN are lost.
+
+  * api: mount the cluster-wide multipath endpoints and the iSCSI status of a
+    node.
+
+  * pvereport: include the managed multipath configuration.
+
+  * fix #7294: pools: allow adding SDN VNets as pool members, for a single
+    VLAN tag, without VLAN tag, or with all VLAN tags. Like storages, a VNet
+    can be in several pools. Adding them requires all cluster nodes to run at
+    least this version. The pool index returns network members in a 'network'
+    property.
+
+  * sdn: fabrics: wireguard: add the MTU option, prefilled with 1420 for new
+    interfaces, and show the status of interfaces and neighbors in the fabric
+    panel.
+
+  * sdn: allow OSPF and BGP fabrics to use a simple zone with a dedicated VRF,
+    whose option is in the advanced settings of simple zones.
+
+  * sdn: simple zones: add a tab for static routes, which require a dedicated
+    VRF.
+
+  * sdn: subnets: allow setting the DNS server announced via DHCP, for
+    example for zone VRFs that cannot reach the resolvers of the host.
+
+  * network: allow putting host interfaces into a VRF. Interfaces of fabrics
+    get their VRF from the fabric. The duplicate gateway check only compares
+    interfaces in the same VRF now.
+
+  * network: add an IPv4 forwarding setting, needed for interfaces that
+    receive routed traffic, such as the uplinks of zone VRFs. Enabling it is
+    suggested when selecting a VRF.
+
+  * network: apply the conntrack zones of zone VRFs after applying the network
+    configuration, and at boot before starting guests. Warn if
+    proxmox-firewall is not installed, or if pve-firewall is used, which does
+    not keep the connections of guests in different zone VRFs apart.
+
+  * network: generate the SDN DHCP configuration after reloading the network,
+    as dnsmasq of zone VRFs runs inside the VRF. It is also generated if the
+    reload fails, and the FRR configuration is regenerated if only the DHCP
+    configuration fails.
+
+  * pve-sdn-commit: take the SDN lock when committing the configuration at
+    boot, so that it does not race with an apply on another node or with
+    changes of the network members of pools.
+
+ -- Proxmox Support Team <support@proxmox.com>  Fri, 20 Nov 2026 05:46:16 +0100
+
+pve-manager (9.2.33) trixie; urgency=medium
+
+  * fix #6144: ha: allow enabling and disabling the maintenance mode of a node
+    through the API and in the HA status panel of the web interface. This was
+    only possible with the 'ha-manager' command line tool before.
+
+  * guest identity and cluster ID: expose the new identity of VMs and containers
+    and the new ID of the cluster:
+    - api: return the 'uid' and the registration time of guests in the cluster
+      resources, and the cluster ID in the cluster status.
+    - ui: show the identity in the summary of VMs and containers and the cluster
+      ID in the datacenter summary.
+    - ui: restore: if a backup has another unique ID than the guest it gets
+      restored over, show a hint and offer to allow that. Such a restore is
+      refused otherwise.
+    - ui: migrate: tell if a target node is not allowed because its version
+      would drop the guest identity.
+    - bulk migration: refuse such a target node once, before the task starts,
+      instead of failing for every guest.
+    - vzdump: add the 'uid' variable for the backup notes template.
+
+ -- Proxmox Support Team <support@proxmox.com>  Thu, 19 Nov 2026 23:35:52 +0100
+
+pve-manager (9.2.32) trixie; urgency=medium
+
+  * ui: storage: drop the technology preview hint of snapshots as volume
+    chain, as the feature is ready for production use.
+
+  * ui: firewall options: drop the technology preview note of nftables, as the
+    nftables-based proxmox-firewall is not experimental anymore. It stays
+    opt-in, the option is still off by default.
+
+  * ui: qemu agent: show options stored as 'yes' or 'on' as enabled, for
+    example after 'qm set <vmid> --agent on'. Saving any agent setting of such
+    a VM disabled the agent, turned off freezing the guest file systems or
+    dropped the trim after a disk move.
+
+  * notifications: send all notifications through the notification queue of
+    the node, from which the new pve-notify-worker service sends them. The
+    service is a new dependency and its version is now shown by
+    'pveversion -v'. Messages about sending a notification are logged to the
+    journal of pve-notify-worker instead of the task log, for example of a
+    backup job.
+
+ -- Proxmox Support Team <support@proxmox.com>  Wed, 18 Nov 2026 21:43:48 +0100
+pve-manager (9.2.31+blue3.1) trixie; urgency=medium
+
+  * merge upstream 9.2.31 into the Blue3 Cloud fork; branding, Blue3 links
+    and subscription-notice removal carried over unchanged
+
+ -- Blue3 <samir@blue3.com.br>  Thu, 19 Nov 2026 12:30:00 -0300
+
+pve-manager (9.2.31) trixie; urgency=medium
+
+  * ui: user edit: show the 'Key IDs' field only for legacy values, and only
+    as read-only text. Second factors are configured in the TFA window.
+
+  * report: show the multipath status with the other block devices, instead
+    of in an extra section at the end of the report.
+
+  * ui: token edit: keep the stored expiration date when editing other
+    settings of a token, like the comment. The date field resubmitted it
+    truncated to the start of its day, shortening it by up to a day.
+
+  * ui: allow editing the new datacenter API token policy in the datacenter
+    options. It can require an expiration date, bound the maximum lifetime,
+    forbid extending the expiration date of existing tokens and require
+    privilege separation, as compliance rules often mandate bounded
+    credential lifetimes:
+    - tokens created without an expiration date can get the maximum lifetime
+      instead of being rejected, and extending the expiration date can be
+      allowed when regenerating the secret, which the token edit dialog then
+      offers.
+    - the token dialogs adapt to the policy up front: they require and
+      pre-fill a compliant expiration date, bound the date picker and lock
+      privilege separation on. If no date fits the maximum lifetime, for
+      example one below a day, they ask for the lifetime instead.
+    - the cluster options return the policy also to users without Sys.Audit,
+      as anyone may create tokens for themselves. It only holds restrictions
+      that the token API enforces anyway.
+
+  * ui: firewall: log rate limit: reject a burst that iptables cannot apply
+    already in the editor, showing the highest burst possible for the
+    selected rate, instead of failing on save. The kernel stores the burst
+    duration in 32 bits, so long bursts at low rates, like 5 at 1/day, do
+    not fit. Also fix the 'rate=' key missing from the default shown in the
+    firewall options.
+
+  * add an API access log panel next to the system log of a node, which shows
+    who accessed the API, from where, and which requests failed, without
+    needing a shell on the node:
+    - lists the requests of pveproxy and spiceproxy newest first, including
+      those in the rotated copies, with a live mode, time range, search and
+      filters. Users with Sys.Syslog may read it, like the system log.
+    - query values can contain passwords, so they are redacted for all but
+      root@pam, who can read the log file anyway.
+    - a statistics window counts the requests and errors of a time range per
+      client, user, path group and status, and opening a value narrows the
+      list to its requests.
+    - each call reads at most 512 MiB of the log, and a node runs only one
+      scan at a time, answering further calls with an error, so scans cannot
+      take up all pvedaemon workers.
+
+  * logrotate: keep numbered names for the rotated copies of the API access
+    log even with a global 'dateext' setting, as the access log panel only
+    finds those. The file is a conffile, so an upgrade asks before replacing
+    a locally modified one.
+
+  * api, ui: allow listing pending updates and the repositories with
+    Sys.Audit, like Proxmox Backup Server and Proxmox Datacenter Manager do,
+    so auditors can check whether a node is up to date. Refreshing the
+    package index, showing changelogs and changing repositories keep
+    requiring Sys.Modify. The Updates section is no longer disabled without
+    Sys.Console, as only root@pam can open the upgrade console anyway.
+
+  * add an APT history panel to the Updates section of a node, listing the
+    past APT transactions with when and how they were invoked, what they
+    changed and whether they failed. This helps to find the update that
+    could have caused a regression, or what happened during a failed
+    upgrade:
+    - upgrades between major releases of Debian or Ceph are marked, and the
+      list can be filtered by them, by status, time range and changed
+      packages, and searched by command line and user.
+    - shows the changelogs of the changed packages from the changelogs that
+      the installed packages ship, so no network access is needed.
+    - listing the history and reading changelogs requires Sys.Audit, the
+      terminal output of a transaction Sys.Syslog, like other system logs.
+
+  * pvenode: add the 'apt history' command, which lists the past APT
+    transactions with their status and package changes, optionally limited
+    to a time range or to transactions that changed a package.
+
+  * report: include the APT history of the last 14 days, as package changes
+    are a common cause of the problems a report helps to investigate.
+
+  * ui: updates: add a view of the changelogs of all pending updates at once,
+    grouped by source package and limited to the new versions, to see what
+    an upgrade brings before installing it. Like the existing changelog
+    button it requires Sys.Modify, as the changelogs get downloaded from the
+    package repositories. The daily update job prefetches them on nodes where
+    the view got used in the last 30 days.
+
+  * fix #5032: ui: VM options: QEMU Guest Agent: add the option to synchronize
+    the guest clock after resume, snapshot, rollback or migration.
+
+  * ui: migrate: add the 'Config Check' checkbox, enabled by default. Clearing
+    it skips the new check whether the target node can parse the guest config,
+    for example to migrate to a node with an older version, accepting that it
+    may drop settings it cannot parse.
+
+ -- Proxmox Support Team <support@proxmox.com>  Wed, 18 Nov 2026 02:36:33 +0100
+
+pve-manager (9.2.30) trixie; urgency=medium
+
+  * ui: storage: in the content selector, only offer specific volume types of
+    guests in advanced mode. In non-advanced mode, the selection becomes as
+    before the introduction of specific volume types.
+
+  * ui: resource tree: use pre-calculated 'diskuse' property instead of
+    calculating it every time to improve performance.
+
+  * ui: resource tree: only fire 'refresh' event when something changed to
+    improve performance.
+
+  * ui: guest ID selector: show the error returned by the 'next-id' API
+    endpoint. Before, it was a hard-coded message.
+
+  * fix #4369: next-id: add 'unique' property for only suggesting unique guest
+    IDs. With 'unique' enabled for the 'next-id' datacenter configuration
+    option, the /cluster/nextid API endpoint, for requesting the next free ID,
+    will only return IDs that were not used before. This also applies to the
+    guest creation dialogues in the UI.
+
+  * ui: dc options: rename VMID to guest ID to clarify that it also applies to
+    containers.
+
+  * api: next-id: add 'enforce' property for enforcing the lower and upper
+    bounds for guest IDs, as well as their uniqueness if 'unique' is set.
+    This makes creating a guest with an ID violating the 'next-id' settings
+    fail.
+
+ -- Proxmox Support Team <support@proxmox.com>  Tue, 17 Nov 2026 13:05:50 +0100
+
+pve-manager (9.2.29) trixie; urgency=medium
+
+  * ui: SDN: IPAM, DNS: no longer load the stored token or API key into the
+    edit dialog, where it was shown in plain text. The field is masked now,
+    leaving it empty keeps the current value.
+
+  * fix #7339: ui: storage: LVM: add the 'Discard Removed Volumes' option to
+    issue discard (TRIM) requests for a volume before removing it, which
+    releases its space on thin-provisioned SAN LUNs.
+
+  * system report: redact the values of options marked as sensitive, like
+    cloud-init passwords and SDN API tokens, passwords in URLs and values
+    whose name suggests a credential. Still check a report before sharing
+    it, the pvereport man page describes what can remain.
+
+  * replication, pve8to9, Cephx key rotation: handle the volume types of
+    guests that libpve-storage-perl 9.1.17 tells apart: disks of VMs, saved
+    states of VMs and volumes of containers.
+
+  * ui: storage: allow adding and editing storages of third-party storage
+    plugins, with a dialog generated from the property schema of the plugin.
+    Such storages no longer need the CLI or the API for that.
+
+  * ui: support storages restricted to specific volume types of guests, for
+    example to keep VM states off a storage, and only offer storages that
+    allow the volume to place. Restricting a storage is only accepted once
+    all cluster nodes run pve-manager 9.2.29 or newer.
+
+ -- Proxmox Support Team <support@proxmox.com>  Mon, 16 Nov 2026 02:59:16 +0100
+
+pve-manager (9.2.28) trixie; urgency=medium
+
+  * update shipped appliance info index.
+
+  * fix #8292: ui: node summary: stop leaking a repository status widget on
+    every display of the summary, which made the web interface use more and
+    more memory when navigating between nodes.
+
+  * api: network: reject interface comments with Mako template tags that
+    start a Python block. If python3-mako is installed, ifupdown2 evaluates
+    them, which would allow executing arbitrary code.
+
+  * fix #5327: ceph: OSD create: support a list of subnets as Ceph public or
+    cluster network, instead of failing the network check on every node.
+
+  * ui: VM create: preselect a storage for the EFI and TPM disks, like for
+    the other disks, also when such a disk gets enabled again.
+
+  * ui: SDN: VNet: check the alias already in the dialog, with the same rules
+    as the backend.
+
+  * pvescheduler: do not miss a reload or the exit of a child process that
+    happens right after starting the child.
+
+  * backup: external providers: do not abort the whole backup job if handing
+    over the task log of a guest fails, but log a warning and continue with
+    the next guest.
+
+  * backup: let the guest cleanup know if a backup task failed after the
+    archive step, so that VM backups to external providers do not advance the
+    dirty bitmaps past a failed backup.
+
+  * api server: drop the remaining support for legacy TFA tickets, which
+    libpve-access-control 9.2.1 no longer accepts. Also avoid bogus errors
+    and CSRF tokens for users whose name starts with '!tfa!', whose tickets
+    older libpve-access-control versions misread.
+
+ -- Proxmox Support Team <support@proxmox.com>  Sat, 14 Nov 2026 21:00:34 +0100
+
+pve-manager (9.2.27) trixie; urgency=medium
+
+  * ui: encode values from the API and other external sources before showing
+    them, so that they cannot inject HTML into the web interface:
+    - guest import wizard: all values taken from the import source, like the
+      disk and network details read from an ESXi VMX file or an OVF.
+    - Ceph service, monitor and OSD details, storage targets and the PBS
+      encryption key fingerprint.
+    - read-only display fields now show their value as plain text by
+      default.
+
+  * ui: storage: iSCSI: fix an error when opening the edit dialog of an
+    existing storage.
+
+  * ui: datacenter options: show the column header and the correct empty text
+    in the Registered Tags and User Tag Access lists.
+
+  * update shipped appliance info index.
+
+  * ui: storage: NFS: show scan errors and explain an empty result in the
+    export selector, so an unreachable server can be told apart from one
+    without exports.
+
+  * ui: storage: CIFS: clear the selected share when the server changes, so a
+    share from the scan of the previous server is not submitted.
+
+  * ui: storage: ZFS over iSCSI: offer the common block sizes from 4k to 128k
+    for selection, while other valid sizes can still be typed.
+
+  * ui: pool create: select the parent pool from a list instead of typing the
+    full path, making it easier to create nested pools.
+
+  * fix #5713: backup: add the 'none' notification mode to disable
+    notifications for a single backup job without changing the global
+    notification settings.
+
+  * ui: guest hardware: label the edit button 'Attach' for unused disks, as
+    counterpart to the 'Detach' button of attached disks.
+
+  * api: DNS: restart postfix, if running, after changing the name servers.
+    It otherwise kept using the old ones, which could make mail delivery
+    fail.
+
+  * ceph: OSD details: fix opening the details of an OSD whose host name Ceph
+    reports as FQDN, which failed claiming the OSD does not exist on the node.
+
+  * ceph: Cephx key migration:
+    - on clusters where Ceph reports FQDN host names, do not refuse an OSD
+      because another node has a leftover data directory with the same OSD
+      ID. The BlueStore label still has to identify the OSD. A refusal now
+      names the nodes that report a directory.
+    - clarify the output after a Ceph user key was changed by hand. The
+      first confirmation of its client refresh only records which clients
+      are connected, and now reports this as information instead of a
+      failure if none of them may hold the previous key.
+    - check all users given with '--confirm-clients-refreshed' before
+      confirming any of them, instead of committing the keys of some while
+      refusing another.
+    - help: group the options by purpose.
+
+ -- Proxmox Support Team <support@proxmox.com>  Tue, 10 Nov 2026 21:55:38 +0100
+
 pve-manager (9.2.26+blue3.1) trixie; urgency=medium
 
   * merge upstream 9.2.26 into the Blue3 Cloud fork; branding, Blue3 links

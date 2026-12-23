@@ -1,6 +1,6 @@
 # Adding a server to the cluster
 
-**Written:** 2026-09-25 · **Applies to:** cluster `blue3-lab` (b3p1, spx1)
+**Written:** 2026-09-25 · **Updated:** 2026-11-19 · **Applies to:** cluster `blue3-lab`
 
 Checklist for a new node, in order. Each step links to the document with the
 detail. Nothing here is packaged in the `.deb`. The node-side configuration
@@ -19,10 +19,13 @@ lives in [`blue3-deploy/`](../blue3-deploy/) and is applied per node.
 - **Only one machine answers the IP.** Send ARP requests for it from a member
   and expect a single MAC. sgpu1 shared its address with its iDRAC, which
   showed up as a changed SSH host key.
-- **The clock is synchronized.** A host without internet access gets no NTP.
-  The office's AD domain controllers answer NTP; point chrony at them. pr9's
-  clock was 3 h behind because its hardware clock held local time; write it
-  back in UTC (`timedatectl set-local-rtc 0`, `hwclock --systohc --utc`).
+- **The clock is synchronized.** Point chrony at the company NTP server
+  `ntp.blue3.com.br`, by its internal address `100.64.66.230`:
+  `server 100.64.66.230 iburst prefer` in `/etc/chrony/sources.d/`. It also
+  works for a host without internet access. pr9's clock was 3 h behind on
+  2026-11-17, and spx4's on 2026-11-19, because the hardware clock held local
+  time. Write it back in UTC (`timedatectl set-local-rtc 0`,
+  `hwclock --systohc --utc`).
 - If the node was cloned from a template, regenerate `machine-id` and the SSH
   host keys. Detail: [lab.md](lab.md), *Preparação do SO*.
 
@@ -58,6 +61,31 @@ ssh root@<new> pveversion                   # pve-manager/<ver>+blue3.<N>/<commi
 
 **Without the hold, the next `apt upgrade` reverts the node to stock Proxmox.**
 That happened on 2026-09-21. See [upstream-sync.md](upstream-sync.md).
+
+**A fresh install has no hold.** Do not run `apt upgrade` on it before the fork
+is installed. On 2026-11-19 a manual upgrade put stock 9.2.31 on spx3 before
+its join.
+
+### When upstream is ahead of the fork
+
+Proxmox moves the libraries together with `pve-manager`. Once upstream is
+ahead of the fork, the newest libraries refuse the fork. On 2026-11-19,
+`libpve-storage-perl` 9.1.18 declared `Breaks: pve-manager (<< 9.2.29)`, while
+the fork was 9.2.26+blue3.1. On a fresh node:
+
+- `apt full-upgrade` with `pve-manager` held keeps those libraries back, and
+  installing the fork together with their newest versions fails.
+- **Install the fork with the exact versions an existing member runs.** Take
+  them from `dpkg-query -W` on that member and pass them as `pkg=version`.
+  Every version the cluster uses is still in the no-subscription repository.
+- **If the node already has the newer stock packages,** do not downgrade 18
+  packages. Join on stock, keep `pve-manager` held, and install the fork with
+  the next upstream sync. Mixed minor versions in one cluster are normal
+  during an upgrade. Check that `corosync` is the same on both sides.
+
+The members already on the fork cannot take upstream updates of those
+libraries either, security fixes included, until the fork is synced
+([upstream-sync.md](upstream-sync.md)).
 
 ## 4. Web UI on 80/443
 

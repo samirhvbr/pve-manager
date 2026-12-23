@@ -25,9 +25,8 @@ my sub get_ceph_release_def {
     #  - `estimated-end-of-upstream-support`: the ISO 8601 formatted day when upstream will go EOL
     #  - `available-for-pve-release`: a hash that denotes for which PVE major release series a ceph
     #    release is available, where available does not necessarily means (already) fully supported
-    #  - `current-backend-default`: set to `1` if a release is currently used as default in the
-    #    backend, i.e. by pveceph. The wizard from the web UI often uses a newer release, which is
-    #    currently tracked manually there.
+    #  - `current-backend-default`: set to `1` for the release that pveceph and the web UI wizard
+    #    install by default if no other cluster node runs Ceph yet.
     #  - `unsupported`: set to `1` to mark a release as (currently) unsupported, which most often
     #    means that upstream either had no stable release yet, or we aren't 100 % finished with QA
     #    of that release yet.
@@ -95,7 +94,7 @@ my sub get_ceph_release_def {
         },
         umbrella => {
             release => '21.2',
-            unsupported => 1,
+            'initial-upstream-release' => '2026-10-28',
             'available-for-pve-release' => {
                 9 => 1,
             },
@@ -165,6 +164,25 @@ sub get_default_ceph_release_codename {
         $_default_ceph_release_codename = $default_release[0];
     }
     return $_default_ceph_release_codename;
+}
+
+# The release to install on a node if none is chosen explicitly: the newest release running on the
+# other cluster nodes, or else the default. $node_versions holds the Ceph versions that pvestatd
+# broadcasts per node.
+sub get_install_ceph_release_codename($node_versions, $nodename) {
+    my $newest;
+    for my $node (keys $node_versions->%*) {
+        next if $node eq $nodename; # a purged local installation leaves its entry behind
+        my $major = $node_versions->{$node}->{version}->{parts}->[0];
+        $newest = $major if defined($major) && (!defined($newest) || $major > $newest);
+    }
+    return get_default_ceph_release_codename() if !defined($newest);
+
+    my $ceph_releases = get_ceph_release_def();
+    for my $codename (keys $ceph_releases->%*) {
+        return $codename if int($ceph_releases->{$codename}->{release}) == $newest;
+    }
+    die "Ceph release $newest running in the cluster is unknown to this node\n";
 }
 
 1;

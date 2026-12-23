@@ -8,10 +8,13 @@ use PVE::Tools qw(extract_param dir_glob_regex);
 use PVE::SafeSyslog;
 use PVE::INotify;
 use PVE::Exception qw(raise_param_exc);
+use PVE::RESTEnvironment qw(log_warn);
 use PVE::RESTHandler;
 use PVE::RPCEnvironment;
 use PVE::JSONSchema qw(get_standard_option);
 use PVE::AccessControl;
+use PVE::Firewall;
+use PVE::Firewall::Helpers;
 use PVE::Network;
 use IO::File;
 
@@ -25,6 +28,43 @@ eval {
 };
 
 my $iflockfn = "/etc/network/.pve-interfaces.lock";
+
+my $proxmox_firewall = '/usr/libexec/proxmox/proxmox-firewall';
+
+# the conntrack zones are set for the interfaces that the kernel reports as enslaved to a zone VRF,
+# so this needs to run after ifreload
+# zones of this node with a conntrack zone
+my sub local_ct_zones {
+    my $nodename = PVE::INotify::nodename();
+    my $zones = PVE::Network::SDN::running_config()->{zones}->{ids} // {};
+    return
+        grep { defined($_->{'ct-zone'}) && (!$_->{nodes} || $_->{nodes}->{$nodename}) }
+        values $zones->%*;
+}
+
+my sub apply_vrf_ct_zones {
+    if (!-x $proxmox_firewall) {
+        if (local_ct_zones()) {
+            log_warn("proxmox-firewall is not installed, connections are not isolated between"
+                . " zone VRFs");
+        }
+        return;
+    }
+
+    eval { PVE::Tools::run_command([$proxmox_firewall, 'sdn-ct-zones']) };
+    log_warn("failed to apply the conntrack zones of zone VRFs - $@") if $@;
+}
+
+# For guests with the firewall enabled on a network device, pve-firewall tracks connections on their
+# firewall bridge, in a conntrack zone shared by all zone VRFs.
+my sub warn_vrf_zones_with_legacy_firewall {
+    return if !local_ct_zones();
+    return if PVE::Firewall::Helpers::is_nftables();
+    return if !PVE::Firewall::load_clusterfw_conf()->{options}->{enable};
+
+    log_warn("pve-firewall does not isolate the connections of guests with the firewall enabled on"
+        . " a network device between zone VRFs, use the nftables-based firewall instead");
+}
 
 my $bond_mode_enum = [
     'balance-rr',
@@ -62,10 +102,12 @@ my $confdesc = {
     comments => {
         description => "Comments",
         type => 'string',
+        pattern => '(?s)(?!.*(?:<%|\$\{)).*',
         optional => 1,
     },
     comments6 => {
         description => "Comments",
+        pattern => '(?s)(?!.*(?:<%|\$\{)).*',
         type => 'string',
         optional => 1,
     },
@@ -109,7 +151,7 @@ my $confdesc = {
         description => "OVS interface options.",
         optional => 1,
         type => 'string',
-        pattern => '[^\n\r]*',
+        pattern => '(?!.*(?:<%|\$\{))[^\n\r]*',
         maxLength => 1024,
     },
     ovs_bridge => {
@@ -162,6 +204,21 @@ my $confdesc = {
         type => 'integer',
         minimum => 1,
         maximum => 4094,
+    },
+    vrf => {
+        description => 'VRF master interface.',
+        type => 'string',
+        minLength => 1,
+        maxLength => 15,
+        pattern => '[a-zA-Z0-9_][a-zA-Z0-9_.-]*',
+        optional => 1,
+    },
+    'ip-forward' => {
+        description => 'Enable IPv4 forwarding on the interface, which is needed for interfaces'
+            . ' that receive routed traffic, for example the uplinks of an SDN zone with a'
+            . ' dedicated VRF. If not set, forwarding follows the defaults of the interface.',
+        type => 'boolean',
+        optional => 1,
     },
     gateway => {
         description => 'Default gateway address.',
@@ -518,7 +575,9 @@ __PACKAGE__->register_method({
 my $check_duplicate = sub {
     my ($config, $newiface, $key, $name) = @_;
 
+    my $vrf = $config->{$newiface}->{vrf} // '';
     foreach my $iface (keys %$config) {
+        next if ($config->{$iface}->{vrf} // '') ne $vrf;
         raise_param_exc({ $key => "$name already exists on interface '$iface'." })
             if ($newiface ne $iface) && $config->{$iface}->{$key};
     }
@@ -650,10 +709,12 @@ __PACKAGE__->register_method({
             raise_param_exc({ iface => "interface already exists" })
                 if $ifaces->{$iface};
 
-            &$check_duplicate_gateway($ifaces, $iface)
-                if $param->{gateway};
-            &$check_duplicate_gateway6($ifaces, $iface)
-                if $param->{gateway6};
+            if ($have_sdn && $param->{vrf}) {
+                my $fabrics = PVE::Network::SDN::Fabrics::config();
+                raise_param_exc({
+                    vrf => "cannot set VRF on an interface that is part of a fabric" })
+                    if $fabrics->is_fabric_interface(PVE::INotify::nodename(), $iface);
+            }
 
             $check_duplicate_ports->($ifaces, $iface, $param);
 
@@ -702,6 +763,8 @@ __PACKAGE__->register_method({
                 if $param->{bridge_vids};
 
             $ifaces->{$iface} = $param;
+            $check_duplicate_gateway->($ifaces, $iface) if $param->{gateway};
+            $check_duplicate_gateway6->($ifaces, $iface) if $param->{gateway6};
 
             PVE::INotify::write_file('interfaces', $config);
         };
@@ -751,6 +814,15 @@ __PACKAGE__->register_method({
             raise_param_exc({ iface => "interface does not exist" })
                 if !$ifaces->{$iface};
 
+            if (
+                $have_sdn && $param->{vrf} && $param->{vrf} ne ($ifaces->{$iface}->{vrf} // '')
+            ) {
+                my $fabrics = PVE::Network::SDN::Fabrics::config();
+                raise_param_exc({
+                    vrf => "cannot set VRF on an interface that is part of a fabric" })
+                    if $fabrics->is_fabric_interface(PVE::INotify::nodename(), $iface);
+            }
+
             my $families = ($param->{families} ||= []);
             foreach my $k (PVE::Tools::split_list($delete)) {
                 delete $ifaces->{$iface}->{$k};
@@ -766,11 +838,6 @@ __PACKAGE__->register_method({
             }
 
             $map_cidr_to_address_netmask->($param);
-
-            &$check_duplicate_gateway($ifaces, $iface)
-                if $param->{gateway};
-            &$check_duplicate_gateway6($ifaces, $iface)
-                if $param->{gateway6};
 
             $check_duplicate_ports->($ifaces, $iface, $param);
 
@@ -793,6 +860,8 @@ __PACKAGE__->register_method({
             foreach my $k (keys %$param) {
                 $ifaces->{$iface}->{$k} = $param->{$k};
             }
+            $check_duplicate_gateway->($ifaces, $iface) if $ifaces->{$iface}->{gateway};
+            $check_duplicate_gateway6->($ifaces, $iface) if $ifaces->{$iface}->{gateway6};
 
             if (
                 $param->{bridge_vids}
@@ -840,6 +909,13 @@ __PACKAGE__->register_method({
             method => {
                 type => 'string',
             },
+            'vrf-readonly' => {
+                type => 'boolean',
+                optional => 1,
+                description =>
+                    'The interface belongs to an SDN fabric, an existing VRF can be removed but'
+                    . ' no VRF can be set.',
+            },
         },
     },
     code => sub {
@@ -853,10 +929,17 @@ __PACKAGE__->register_method({
         raise_param_exc({ iface => "interface does not exist" })
             if !$ifaces->{$iface};
 
+        my $data = { $ifaces->{$iface}->%* };
         my $altnames = extract_altnames($iface);
-        $ifaces->{$iface}->{altnames} = $altnames if defined($altnames);
+        $data->{altnames} = $altnames if defined($altnames);
 
-        return $ifaces->{$iface};
+        if ($have_sdn) {
+            my $fabrics = PVE::Network::SDN::Fabrics::config();
+            $data->{'vrf-readonly'} = 1
+                if $fabrics->is_fabric_interface(PVE::INotify::nodename(), $iface);
+        }
+
+        return $data;
     },
 });
 
@@ -923,7 +1006,6 @@ __PACKAGE__->register_method({
 
             if ($have_sdn) {
                 PVE::Network::SDN::generate_etc_network_config();
-                PVE::Network::SDN::generate_dhcp_config();
                 PVE::Network::SDN::WireGuard::generate_wireguard_config();
             }
 
@@ -933,18 +1015,46 @@ __PACKAGE__->register_method({
                     print "$2 : $line \n";
                 }
             };
-            PVE::Tools::run_command(['ifreload', '-a'], errfunc => $err);
+            eval { PVE::Tools::run_command(['ifreload', '-a'], errfunc => $err) };
+            my $ifreload_err = $@;
 
-            if (defined($regenerate_frr)) {
-                # SDN (or a manual invocation) is requesting a
-                # specific behavior, so we abide by the parameter set.
-                PVE::Network::SDN::generate_frr_config(1) if $regenerate_frr;
-            } elsif (PVE::Network::SDN::running_config_has_frr()) {
-                # Reload is coming from the Web UI (or a manual
-                # invocation requesting no specific behavior), so we
-                # reload if there are FRR entities in the SDN config.
-                PVE::Network::SDN::generate_frr_config(1);
+            if ($have_sdn) {
+                apply_vrf_ct_zones();
+                eval { warn_vrf_zones_with_legacy_firewall() };
+                warn $@ if $@;
             }
+
+            # needs the zone VRFs created by ifreload, because dnsmasq is started inside
+            # them with 'ip vrf exec'. Also done if ifreload failed, so that a single
+            # failing interface does not leave the DHCP config of all zones outdated.
+            eval { PVE::Network::SDN::generate_dhcp_config() if $have_sdn };
+            my $dhcp_err = $@;
+
+            if ($ifreload_err) {
+                warn "failed to generate the DHCP config - $dhcp_err" if $dhcp_err;
+                die $ifreload_err;
+            }
+
+            # the FRR config does not depend on DHCP, keep it in line with the reloaded interfaces
+            eval {
+                if (defined($regenerate_frr)) {
+                    # SDN (or a manual invocation) is requesting a
+                    # specific behavior, so we abide by the parameter set.
+                    PVE::Network::SDN::generate_frr_config(1) if $regenerate_frr;
+                } elsif (PVE::Network::SDN::running_config_has_frr()) {
+                    # Reload is coming from the Web UI (or a manual
+                    # invocation requesting no specific behavior), so we
+                    # reload if there are FRR entities in the SDN config.
+                    PVE::Network::SDN::generate_frr_config(1);
+                }
+            };
+            my $frr_err = $@;
+
+            if ($dhcp_err) {
+                warn "failed to regenerate the FRR config - $frr_err" if $frr_err;
+                die $dhcp_err;
+            }
+            die $frr_err if $frr_err;
         };
         return $rpcenv->fork_worker('srvreload', 'networking', $authuser, $worker);
     },
